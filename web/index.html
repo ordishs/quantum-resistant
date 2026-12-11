@@ -1,0 +1,3037 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quantum-safe hybrid lock for BSV: working example</title>
+<style>:root{--bg:#0f1419;--panel:#171e26;--line:#2a3441;--fg:#e6edf3;--dim:#8b98a8;--ok:#3fb950;--bad:#f85149;--acc:#58a6ff;--c1:#58a6ff;--c2:#bc8cff;--c3:#f0883e;--c4:#3fb950;--c5:#d29922;--c6:#db61a2;--c7:#39c5cf}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1060px;margin:0 auto;padding:28px 20px 80px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:18px;margin:0 0 10px;display:flex;gap:10px;align-items:center}
+h2 .n{background:var(--acc);color:#04111f;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;flex:none}
+.sub{color:var(--dim);margin:0 0 22px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:0 0 16px}
+section.locked{opacity:.45;pointer-events:none}
+p{margin:8px 0}
+.dim{color:var(--dim)}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.hex{word-break:break-all;background:#0b1015;border:1px solid var(--line);border-radius:6px;padding:6px 8px;display:block;margin:4px 0 10px;max-height:96px;overflow:auto}
+label{display:block;color:var(--dim);font-size:12.5px;margin-top:8px}
+input[type=text],input[type=number]{width:100%;background:#0b1015;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:12.5px ui-monospace,Menlo,monospace}
+button{background:var(--acc);color:#04111f;border:0;border-radius:7px;padding:8px 14px;font-weight:600;cursor:pointer;margin:6px 8px 6px 0}
+button.sec{background:#243040;color:var(--fg)}
+button:disabled{opacity:.5;cursor:wait}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+.branch{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.branch h3{margin:0 0 4px;font-size:14px}
+.bar{display:flex;height:30px;border-radius:6px;overflow:hidden;border:1px solid var(--line);margin:8px 0 4px}
+.bar>div{min-width:2px;cursor:pointer;position:relative}
+.bar>div:hover{filter:brightness(1.3)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--dim);margin:6px 0}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left}
+th{color:var(--dim);font-weight:500}
+td.r,th.r{text-align:right}
+.tip{min-height:22px;color:var(--dim);font-size:13px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:2px 10px;font-size:13px}
+.kv b{color:var(--dim);font-weight:500}
+.res{border-radius:8px;padding:10px 14px;margin:10px 0;font-weight:600}
+.res.ok{background:#12301c;border:1px solid var(--ok);color:#7ee787}
+.res.bad{background:#34171a;border:1px solid var(--bad);color:#ffa198}
+.res small{display:block;font-weight:400;color:var(--dim);margin-top:2px}
+svg{width:100%;height:120px;background:#0b1015;border:1px solid var(--line);border-radius:6px}
+input[type=range]{width:100%}
+.attack{border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:10px 0}
+.attack h3{margin:0;font-size:15px}
+.warn{background:#2b2410;border:1px solid var(--c5);border-radius:8px;padding:10px 14px;font-size:13px;color:#e3c875}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;margin:8px 0}
+.flow span{background:#0b1015;border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+.flow em{color:var(--dim);font-style:normal}
+</style></head>
+<body><main>
+<h1>Quantum-safe hybrid lock for BSV: a working example</h1>
+<p class="sub">Everything on this page runs in your browser: key derivation, the locking script, the signatures, and a script interpreter. Nothing is sent anywhere. No protocol change is needed. The script uses only opcodes that BSV already has.</p>
+<div class="warn"><b>Research demo.</b> This design is unreviewed. Do not put real coins in it. The seed handling here is a demo, not a wallet standard.</div>
+<br>
+
+<section id="s1"><h2><span class="n">1</span>Make a seed</h2>
+<p>One 32-byte master seed makes everything. In a real wallet you would write it down as a 24-word phrase.</p>
+<label>master seed (64 hex characters)</label><input type="text" id="seedHex">
+<label>address index</label><input type="number" id="index" value="0" min="0" style="width:120px">
+<button id="rand" class="sec">Random seed</button>
+</section>
+
+<section id="s2"><h2><span class="n">2</span>Derive two separate keys</h2>
+<p>The seed feeds two independent branches. One is the ECDSA key. The other is the SLH-DSA (FIPS 205) secret set. Keeping them apart means a break of ECDSA reveals nothing about the hash-based secrets.</p>
+<button id="keysBtn">Derive keys</button>
+<div id="keysOut"></div>
+</section>
+
+<section id="s3"><h2><span class="n">3</span>Build the locking script</h2>
+<p>The lock does two checks. First, ECDSA binds the spend to one transaction. Second, SLH-DSA signs a hash of that ECDSA signature. An attacker who breaks ECDSA still cannot make the second signature.</p>
+<button id="lockBtn">Build locking script</button>
+<div id="lockOut"></div>
+</section>
+
+<section id="s4"><h2><span class="n">4</span>Build the spending transaction and sign with ECDSA</h2>
+<button id="txBtn">Create transaction and ECDSA signature</button>
+<div id="txOut"></div>
+</section>
+
+<section id="s5"><h2><span class="n">5</span>Sign M with SLH-DSA</h2>
+<button id="slhBtn">Sign with SLH-DSA</button>
+<div id="slhOut"></div>
+</section>
+
+<section id="s6"><h2><span class="n">6</span>Build the unlocking script</h2>
+<button id="unlockBtn">Build unlocking script</button>
+<div id="unlockOut"></div>
+</section>
+
+<section id="s7"><h2><span class="n">7</span>Run the script, then try to attack it</h2>
+<p>The page runs the unlocking script and the locking script together in a small BSV script interpreter written for this demo. Then it runs four attacks.</p>
+<button id="runBtn">Run it</button>
+<div id="runOut"></div>
+<div id="attackOut"></div>
+</section>
+</main>
+
+<script>const hexTable = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+
+function toHex(b) {
+  let s = '';
+
+  for (let i = 0; i < b.length; i++) {
+    s += hexTable[b[i]];
+  }
+
+  return s;
+}
+
+function fromHex(h) {
+  if (h.length % 2) {
+    throw new Error('odd hex length');
+  }
+
+  const out = new Uint8Array(h.length / 2);
+
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(h.substr(i * 2, 2), 16);
+  }
+
+  return out;
+}
+
+function concat(...parts) {
+  let n = 0;
+
+  for (const p of parts) {
+    n += p.length;
+  }
+
+  const out = new Uint8Array(n);
+  let o = 0;
+
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+
+  return out;
+}
+
+function bytesEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function utf8(s) {
+  return new TextEncoder().encode(s);
+}
+
+function be4(v) {
+  return new Uint8Array([(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]);
+}
+
+function bigToBytes(v, len) {
+  const out = new Uint8Array(len);
+  let x = BigInt(v);
+
+  for (let i = len - 1; i >= 0; i--) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
+
+  return out;
+}
+
+function bytesToBig(b) {
+  let x = 0n;
+
+  for (let i = 0; i < b.length; i++) {
+    x = (x << 8n) | BigInt(b[i]);
+  }
+
+  return x;
+}
+
+const K256 = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+const IV256 = new Uint32Array([
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+]);
+
+const W256 = new Uint32Array(64);
+
+function compress256(s, blk, o) {
+  const w = W256;
+
+  for (let i = 0; i < 16; i++) {
+    const j = o + i * 4;
+    w[i] = (blk[j] << 24) | (blk[j + 1] << 16) | (blk[j + 2] << 8) | blk[j + 3];
+  }
+
+  for (let i = 16; i < 64; i++) {
+    const x = w[i - 15];
+    const y = w[i - 2];
+    const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+    const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+    w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+  }
+
+  let a = s[0];
+  let b = s[1];
+  let c = s[2];
+  let d = s[3];
+  let e = s[4];
+  let f = s[5];
+  let g = s[6];
+  let h = s[7];
+
+  for (let i = 0; i < 64; i++) {
+    const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+    const ch = (e & f) ^ (~e & g);
+    const t1 = (h + S1 + ch + K256[i] + w[i]) | 0;
+    const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+    const maj = (a & b) ^ (a & c) ^ (b & c);
+    const t2 = (S0 + maj) | 0;
+
+    h = g;
+    g = f;
+    f = e;
+    e = (d + t1) | 0;
+    d = c;
+    c = b;
+    b = a;
+    a = (t1 + t2) | 0;
+  }
+
+  s[0] = (s[0] + a) | 0;
+  s[1] = (s[1] + b) | 0;
+  s[2] = (s[2] + c) | 0;
+  s[3] = (s[3] + d) | 0;
+  s[4] = (s[4] + e) | 0;
+  s[5] = (s[5] + f) | 0;
+  s[6] = (s[6] + g) | 0;
+  s[7] = (s[7] + h) | 0;
+}
+
+function sha256From(state, prefixBytes, data) {
+  const s = Uint32Array.from(state);
+  const len = data.length;
+  let off = 0;
+
+  for (; off + 64 <= len; off += 64) {
+    compress256(s, data, off);
+  }
+
+  const rem = len - off;
+  const tl = rem < 56 ? 64 : 128;
+  const tail = new Uint8Array(tl);
+
+  for (let i = 0; i < rem; i++) {
+    tail[i] = data[off + i];
+  }
+
+  tail[rem] = 0x80;
+
+  const bits = (prefixBytes + len) * 8;
+  const hi = Math.floor(bits / 0x100000000);
+  const lo = bits >>> 0;
+
+  tail[tl - 8] = (hi >>> 24) & 255;
+  tail[tl - 7] = (hi >>> 16) & 255;
+  tail[tl - 6] = (hi >>> 8) & 255;
+  tail[tl - 5] = hi & 255;
+  tail[tl - 4] = (lo >>> 24) & 255;
+  tail[tl - 3] = (lo >>> 16) & 255;
+  tail[tl - 2] = (lo >>> 8) & 255;
+  tail[tl - 1] = lo & 255;
+
+  compress256(s, tail, 0);
+
+  if (tl === 128) {
+    compress256(s, tail, 64);
+  }
+
+  const out = new Uint8Array(32);
+
+  for (let i = 0; i < 8; i++) {
+    out[i * 4] = (s[i] >>> 24) & 255;
+    out[i * 4 + 1] = (s[i] >>> 16) & 255;
+    out[i * 4 + 2] = (s[i] >>> 8) & 255;
+    out[i * 4 + 3] = s[i] & 255;
+  }
+
+  return out;
+}
+
+function sha256(data) {
+  return sha256From(IV256, 0, data);
+}
+
+function sha256d(data) {
+  return sha256(sha256(data));
+}
+
+function sha256Midstate(prefix64) {
+  if (prefix64.length !== 64) {
+    throw new Error('prefix must be one block');
+  }
+
+  const s = Uint32Array.from(IV256);
+  compress256(s, prefix64, 0);
+
+  return s;
+}
+
+function hmacSha256(key, data) {
+  let k = key;
+
+  if (k.length > 64) {
+    k = sha256(k);
+  }
+
+  const ipad = new Uint8Array(64).fill(0x36);
+  const opad = new Uint8Array(64).fill(0x5c);
+
+  for (let i = 0; i < k.length; i++) {
+    ipad[i] ^= k[i];
+    opad[i] ^= k[i];
+  }
+
+  return sha256(concat(opad, sha256(concat(ipad, data))));
+}
+
+const RMD_R1 = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  7, 4, 13, 1, 10, 6, 15, 3, 12, 0, 9, 5, 2, 14, 11, 8,
+  3, 10, 14, 4, 9, 15, 8, 1, 2, 7, 0, 6, 13, 11, 5, 12,
+  1, 9, 11, 10, 0, 8, 12, 4, 13, 3, 7, 15, 14, 5, 6, 2,
+  4, 0, 5, 9, 7, 12, 2, 10, 14, 1, 3, 8, 11, 6, 15, 13,
+];
+
+const RMD_R2 = [
+  5, 14, 7, 0, 9, 2, 11, 4, 13, 6, 15, 8, 1, 10, 3, 12,
+  6, 11, 3, 7, 0, 13, 5, 10, 14, 15, 8, 12, 4, 9, 1, 2,
+  15, 5, 1, 3, 7, 14, 6, 9, 11, 8, 12, 2, 10, 0, 4, 13,
+  8, 6, 4, 1, 3, 11, 15, 0, 5, 12, 2, 13, 9, 7, 10, 14,
+  12, 15, 10, 4, 1, 5, 8, 7, 6, 2, 13, 14, 0, 3, 9, 11,
+];
+
+const RMD_S1 = [
+  11, 14, 15, 12, 5, 8, 7, 9, 11, 13, 14, 15, 6, 7, 9, 8,
+  7, 6, 8, 13, 11, 9, 7, 15, 7, 12, 15, 9, 11, 7, 13, 12,
+  11, 13, 6, 7, 14, 9, 13, 15, 14, 8, 13, 6, 5, 12, 7, 5,
+  11, 12, 14, 15, 14, 15, 9, 8, 9, 14, 5, 6, 8, 6, 5, 12,
+  9, 15, 5, 11, 6, 8, 13, 12, 5, 12, 13, 14, 11, 8, 5, 6,
+];
+
+const RMD_S2 = [
+  8, 9, 9, 11, 13, 15, 15, 5, 7, 7, 8, 11, 14, 14, 12, 6,
+  9, 13, 15, 7, 12, 8, 9, 11, 7, 7, 12, 7, 6, 15, 13, 11,
+  9, 7, 15, 11, 8, 6, 6, 14, 12, 13, 5, 14, 13, 13, 7, 5,
+  15, 5, 8, 11, 14, 14, 6, 14, 6, 9, 12, 9, 12, 5, 15, 8,
+  8, 5, 12, 9, 12, 5, 14, 6, 8, 13, 6, 5, 15, 13, 11, 11,
+];
+
+const RMD_K1 = [0x00000000, 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xa953fd4e];
+const RMD_K2 = [0x50a28be6, 0x5c4dd124, 0x6d703ef3, 0x7a6d76e9, 0x00000000];
+
+function rol(x, n) {
+  return (x << n) | (x >>> (32 - n));
+}
+
+function rmdF(j, x, y, z) {
+  switch (j >> 4) {
+    case 0:
+      return x ^ y ^ z;
+    case 1:
+      return (x & y) | (~x & z);
+    case 2:
+      return (x | ~y) ^ z;
+    case 3:
+      return (x & z) | (y & ~z);
+    default:
+      return x ^ (y | ~z);
+  }
+}
+
+function ripemd160(data) {
+  const len = data.length;
+  const total = ((len + 9 + 63) >> 6) << 6;
+  const buf = new Uint8Array(total);
+
+  buf.set(data, 0);
+  buf[len] = 0x80;
+
+  const bits = len * 8;
+
+  for (let i = 0; i < 8; i++) {
+    buf[total - 8 + i] = i < 4 ? (bits >>> (8 * i)) & 255 : Math.floor(bits / 0x100000000) >>> (8 * (i - 4)) & 255;
+  }
+
+  let h0 = 0x67452301;
+  let h1 = 0xefcdab89 | 0;
+  let h2 = 0x98badcfe | 0;
+  let h3 = 0x10325476;
+  let h4 = 0xc3d2e1f0 | 0;
+
+  const X = new Int32Array(16);
+
+  for (let blk = 0; blk < total; blk += 64) {
+    for (let i = 0; i < 16; i++) {
+      const j = blk + i * 4;
+      X[i] = buf[j] | (buf[j + 1] << 8) | (buf[j + 2] << 16) | (buf[j + 3] << 24);
+    }
+
+    let a1 = h0;
+    let b1 = h1;
+    let c1 = h2;
+    let d1 = h3;
+    let e1 = h4;
+    let a2 = h0;
+    let b2 = h1;
+    let c2 = h2;
+    let d2 = h3;
+    let e2 = h4;
+
+    for (let j = 0; j < 80; j++) {
+      let t = (rol((a1 + rmdF(j, b1, c1, d1) + X[RMD_R1[j]] + RMD_K1[j >> 4]) | 0, RMD_S1[j]) + e1) | 0;
+      a1 = e1;
+      e1 = d1;
+      d1 = rol(c1, 10);
+      c1 = b1;
+      b1 = t;
+
+      t = (rol((a2 + rmdF(79 - j, b2, c2, d2) + X[RMD_R2[j]] + RMD_K2[j >> 4]) | 0, RMD_S2[j]) + e2) | 0;
+      a2 = e2;
+      e2 = d2;
+      d2 = rol(c2, 10);
+      c2 = b2;
+      b2 = t;
+    }
+
+    const t = (h1 + c1 + d2) | 0;
+    h1 = (h2 + d1 + e2) | 0;
+    h2 = (h3 + e1 + a2) | 0;
+    h3 = (h4 + a1 + b2) | 0;
+    h4 = (h0 + b1 + c2) | 0;
+    h0 = t;
+  }
+
+  const out = new Uint8Array(20);
+
+  [h0, h1, h2, h3, h4].forEach((h, i) => {
+    out[i * 4] = h & 255;
+    out[i * 4 + 1] = (h >>> 8) & 255;
+    out[i * 4 + 2] = (h >>> 16) & 255;
+    out[i * 4 + 3] = (h >>> 24) & 255;
+  });
+
+  return out;
+}
+
+function hash160(data) {
+  return ripemd160(sha256(data));
+}
+
+const SECP_P = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn;
+const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const SECP_GX = 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n;
+const SECP_GY = 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n;
+
+function modp(a, m) {
+  const r = a % m;
+
+  return r >= 0n ? r : r + m;
+}
+
+function modInv(a, m) {
+  let [lo, hi] = [modp(a, m), m];
+  let [x0, x1] = [1n, 0n];
+
+  while (hi !== 0n) {
+    const q = lo / hi;
+    [lo, hi] = [hi, lo - q * hi];
+    [x0, x1] = [x1, x0 - q * x1];
+  }
+
+  if (lo !== 1n) {
+    throw new Error('not invertible');
+  }
+
+  return modp(x0, m);
+}
+
+function jacDouble(p) {
+  if (p === null || p.y === 0n) {
+    return null;
+  }
+
+  const A = (p.x * p.x) % SECP_P;
+  const B = (p.y * p.y) % SECP_P;
+  const C = (B * B) % SECP_P;
+  const D = modp(2n * ((p.x + B) * (p.x + B) - A - C), SECP_P);
+  const E = 3n * A;
+  const F = (E * E) % SECP_P;
+  const x3 = modp(F - 2n * D, SECP_P);
+  const y3 = modp(E * (D - x3) - 8n * C, SECP_P);
+  const z3 = (2n * p.y * p.z) % SECP_P;
+
+  return { x: x3, y: y3, z: z3 };
+}
+
+function jacAdd(p, q) {
+  if (p === null) {
+    return q;
+  }
+
+  if (q === null) {
+    return p;
+  }
+
+  const z1z1 = (p.z * p.z) % SECP_P;
+  const z2z2 = (q.z * q.z) % SECP_P;
+  const u1 = (p.x * z2z2) % SECP_P;
+  const u2 = (q.x * z1z1) % SECP_P;
+  const s1 = (p.y * q.z * z2z2) % SECP_P;
+  const s2 = (q.y * p.z * z1z1) % SECP_P;
+
+  if (u1 === u2) {
+    return s1 === s2 ? jacDouble(p) : null;
+  }
+
+  const h = modp(u2 - u1, SECP_P);
+  const r = modp(s2 - s1, SECP_P);
+  const h2 = (h * h) % SECP_P;
+  const h3 = (h2 * h) % SECP_P;
+  const v = (u1 * h2) % SECP_P;
+  const x3 = modp(r * r - h3 - 2n * v, SECP_P);
+  const y3 = modp(r * (v - x3) - s1 * h3, SECP_P);
+  const z3 = (h * p.z * q.z) % SECP_P;
+
+  return { x: x3, y: y3, z: z3 };
+}
+
+function jacMul(k, p) {
+  let acc = null;
+  let add = p;
+  let n = k;
+
+  while (n > 0n) {
+    if (n & 1n) {
+      acc = jacAdd(acc, add);
+    }
+
+    add = jacDouble(add);
+    n >>= 1n;
+  }
+
+  return acc;
+}
+
+function toAffine(p) {
+  if (p === null) {
+    return null;
+  }
+
+  const zi = modInv(p.z, SECP_P);
+  const zi2 = (zi * zi) % SECP_P;
+
+  return { x: (p.x * zi2) % SECP_P, y: (p.y * zi2 * zi) % SECP_P };
+}
+
+const GEN = { x: SECP_GX, y: SECP_GY, z: 1n };
+
+function ecPublicKey(priv32) {
+  const d = bytesToBig(priv32);
+
+  if (d <= 0n || d >= SECP_N) {
+    throw new Error('invalid private key');
+  }
+
+  const pt = toAffine(jacMul(d, GEN));
+
+  return concat(new Uint8Array([pt.y & 1n ? 3 : 2]), bigToBytes(pt.x, 32));
+}
+
+function ecParsePublicKey(b) {
+  if (b.length === 33 && (b[0] === 2 || b[0] === 3)) {
+    const x = bytesToBig(b.subarray(1));
+
+    if (x >= SECP_P) {
+      return null;
+    }
+
+    const rhs = modp(x * x * x + 7n, SECP_P);
+    let y = 1n;
+    let base = rhs;
+    let e = (SECP_P + 1n) / 4n;
+
+    while (e > 0n) {
+      if (e & 1n) {
+        y = (y * base) % SECP_P;
+      }
+
+      base = (base * base) % SECP_P;
+      e >>= 1n;
+    }
+
+    if ((y * y) % SECP_P !== rhs) {
+      return null;
+    }
+
+    if ((y & 1n) !== BigInt(b[0] & 1)) {
+      y = SECP_P - y;
+    }
+
+    return { x, y, z: 1n };
+  }
+
+  if (b.length === 65 && b[0] === 4) {
+    const x = bytesToBig(b.subarray(1, 33));
+    const y = bytesToBig(b.subarray(33));
+
+    if (modp(y * y, SECP_P) !== modp(x * x * x + 7n, SECP_P)) {
+      return null;
+    }
+
+    return { x, y, z: 1n };
+  }
+
+  return null;
+}
+
+function derInt(v) {
+  let b = bigToBytes(v, 32);
+  let i = 0;
+
+  while (i < b.length - 1 && b[i] === 0) {
+    i++;
+  }
+
+  b = b.subarray(i);
+
+  if (b[0] & 0x80) {
+    b = concat(new Uint8Array([0]), b);
+  }
+
+  return concat(new Uint8Array([2, b.length]), b);
+}
+
+function derEncode(r, s) {
+  const body = concat(derInt(r), derInt(s));
+
+  return concat(new Uint8Array([0x30, body.length]), body);
+}
+
+function derDecode(b) {
+  if (b.length < 8 || b[0] !== 0x30 || b[1] !== b.length - 2) {
+    return null;
+  }
+
+  let o = 2;
+
+  if (b[o] !== 2) {
+    return null;
+  }
+
+  const rl = b[o + 1];
+  const r = bytesToBig(b.subarray(o + 2, o + 2 + rl));
+  o += 2 + rl;
+
+  if (b[o] !== 2) {
+    return null;
+  }
+
+  const sl = b[o + 1];
+  const s = bytesToBig(b.subarray(o + 2, o + 2 + sl));
+
+  if (o + 2 + sl !== b.length) {
+    return null;
+  }
+
+  return { r, s };
+}
+
+function rfc6979(hash32, priv32) {
+  const x = priv32;
+  const h1 = bigToBytes(bytesToBig(hash32) % SECP_N, 32);
+  let V = new Uint8Array(32).fill(1);
+  let K = new Uint8Array(32);
+
+  K = hmacSha256(K, concat(V, new Uint8Array([0]), x, h1));
+  V = hmacSha256(K, V);
+  K = hmacSha256(K, concat(V, new Uint8Array([1]), x, h1));
+  V = hmacSha256(K, V);
+
+  for (;;) {
+    V = hmacSha256(K, V);
+
+    const k = bytesToBig(V);
+
+    if (k >= 1n && k < SECP_N) {
+      return k;
+    }
+
+    K = hmacSha256(K, concat(V, new Uint8Array([0])));
+    V = hmacSha256(K, V);
+  }
+}
+
+function ecSign(hash32, priv32) {
+  const d = bytesToBig(priv32);
+  const z = bytesToBig(hash32);
+  let k = rfc6979(hash32, priv32);
+  const R = toAffine(jacMul(k, GEN));
+  const r = R.x % SECP_N;
+  let s = modp(modInv(k, SECP_N) * (z + r * d), SECP_N);
+
+  if (s > SECP_N / 2n) {
+    s = SECP_N - s;
+  }
+
+  k = 0n;
+
+  return { r, s, der: derEncode(r, s) };
+}
+
+function ecVerify(hash32, derSig, pubKeyBytes) {
+  const sig = derDecode(derSig);
+  const Q = ecParsePublicKey(pubKeyBytes);
+
+  if (!sig || !Q) {
+    return false;
+  }
+
+  const { r, s } = sig;
+
+  if (r <= 0n || r >= SECP_N || s <= 0n || s >= SECP_N) {
+    return false;
+  }
+
+  const z = bytesToBig(hash32);
+  const w = modInv(s, SECP_N);
+  const u1 = modp(z * w, SECP_N);
+  const u2 = modp(r * w, SECP_N);
+  const pt = toAffine(jacAdd(jacMul(u1, GEN), jacMul(u2, Q)));
+
+  return pt !== null && pt.x % SECP_N === r;
+}
+
+const SLH = Object.freeze({
+  name: 'SLH-DSA-SHA2-128s',
+  n: 16,
+  hp: 9,
+  h: 63,
+  d: 7,
+  a: 12,
+  k: 14,
+  w: 16,
+  len: 35,
+  m: 30,
+  l1: 21,
+  l2: 7,
+  l3: 2,
+  sigSize: 7856,
+});
+
+const T_WOTS_HASH = 0;
+const T_WOTS_PK = 1;
+const T_TREE = 2;
+const T_FORS_TREE = 3;
+const T_FORS_ROOTS = 4;
+const T_WOTS_PRF = 5;
+const T_FORS_PRF = 6;
+
+function newAdrs() {
+  return new Uint8Array(22);
+}
+
+function adrsSetTree(a, t) {
+  for (let i = 0; i < 8; i++) {
+    a[1 + i] = Number((t >> BigInt(8 * (7 - i))) & 0xffn);
+  }
+}
+
+function adrsSetType(a, t) {
+  a[9] = t;
+  a.fill(0, 10, 22);
+}
+
+function adrsPut(a, off, v) {
+  a[off] = (v >>> 24) & 255;
+  a[off + 1] = (v >>> 16) & 255;
+  a[off + 2] = (v >>> 8) & 255;
+  a[off + 3] = v & 255;
+}
+
+function adrsGetKeypair(a) {
+  return ((a[10] << 24) | (a[11] << 16) | (a[12] << 8) | a[13]) >>> 0;
+}
+
+const adrsSetKeypair = (a, v) => adrsPut(a, 10, v);
+const adrsSetChain = (a, v) => adrsPut(a, 14, v);
+const adrsSetHeight = (a, v) => adrsPut(a, 14, v);
+const adrsSetHash = (a, v) => adrsPut(a, 18, v);
+const adrsSetIndex = (a, v) => adrsPut(a, 18, v);
+
+function slhContext(pkSeed) {
+  const prefix = new Uint8Array(64);
+  prefix.set(pkSeed, 0);
+
+  return { pkSeed, mid: sha256Midstate(prefix), hashes: 0 };
+}
+
+function slhHash(ctx, ...parts) {
+  ctx.hashes++;
+
+  return sha256From(ctx.mid, 64, concat(...parts)).slice(0, SLH.n);
+}
+
+function slhChain(ctx, x, i, s, adrs) {
+  let tmp = x;
+
+  for (let j = i; j < i + s; j++) {
+    adrsSetHash(adrs, j);
+    tmp = slhHash(ctx, adrs, tmp);
+  }
+
+  return tmp;
+}
+
+function wotsDigits(msg) {
+  const d = [];
+  let sum = 0;
+
+  for (let i = 0; i < msg.length; i++) {
+    d.push(msg[i] >> 4, msg[i] & 15);
+    sum += (msg[i] >> 4) + (msg[i] & 15);
+  }
+
+  const csum = SLH.n * 2 * (SLH.w - 1) - sum;
+  d.push((csum >> 8) & 15, (csum >> 4) & 15, csum & 15);
+
+  return d;
+}
+
+function wotsPkGen(ctx, skSeed, adrs) {
+  const skAdrs = adrs.slice();
+  adrsSetType(skAdrs, T_WOTS_PRF);
+  adrsSetKeypair(skAdrs, adrsGetKeypair(adrs));
+
+  const tmp = [];
+
+  for (let i = 0; i < SLH.len; i++) {
+    adrsSetChain(skAdrs, i);
+
+    const sk = slhHash(ctx, skAdrs, skSeed);
+
+    adrsSetChain(adrs, i);
+    tmp.push(slhChain(ctx, sk, 0, SLH.w - 1, adrs));
+  }
+
+  const pkAdrs = adrs.slice();
+  adrsSetType(pkAdrs, T_WOTS_PK);
+  adrsSetKeypair(pkAdrs, adrsGetKeypair(adrs));
+
+  return slhHash(ctx, pkAdrs, ...tmp);
+}
+
+function wotsSign(ctx, msg, skSeed, adrs) {
+  const digits = wotsDigits(msg);
+  const skAdrs = adrs.slice();
+  adrsSetType(skAdrs, T_WOTS_PRF);
+  adrsSetKeypair(skAdrs, adrsGetKeypair(adrs));
+
+  const sig = [];
+
+  for (let i = 0; i < SLH.len; i++) {
+    adrsSetChain(skAdrs, i);
+
+    const sk = slhHash(ctx, skAdrs, skSeed);
+
+    adrsSetChain(adrs, i);
+    sig.push(slhChain(ctx, sk, 0, digits[i], adrs));
+  }
+
+  return sig;
+}
+
+function wotsPkFromSig(ctx, sig, msg, adrs) {
+  const digits = wotsDigits(msg);
+  const tmp = [];
+
+  for (let i = 0; i < SLH.len; i++) {
+    adrsSetChain(adrs, i);
+    tmp.push(slhChain(ctx, sig[i], digits[i], SLH.w - 1 - digits[i], adrs));
+  }
+
+  const pkAdrs = adrs.slice();
+  adrsSetType(pkAdrs, T_WOTS_PK);
+  adrsSetKeypair(pkAdrs, adrsGetKeypair(adrs));
+
+  return slhHash(ctx, pkAdrs, ...tmp);
+}
+
+function xmssNode(ctx, skSeed, i, z, adrs, onLeaf) {
+  if (z === 0) {
+    adrsSetType(adrs, T_WOTS_HASH);
+    adrsSetKeypair(adrs, i);
+
+    if (onLeaf) {
+      onLeaf();
+    }
+
+    return wotsPkGen(ctx, skSeed, adrs);
+  }
+
+  const l = xmssNode(ctx, skSeed, 2 * i, z - 1, adrs, onLeaf);
+  const r = xmssNode(ctx, skSeed, 2 * i + 1, z - 1, adrs, onLeaf);
+
+  adrsSetType(adrs, T_TREE);
+  adrsSetHeight(adrs, z);
+  adrsSetIndex(adrs, i);
+
+  return slhHash(ctx, adrs, l, r);
+}
+
+function xmssSign(ctx, msg, skSeed, idx, adrs, onLeaf) {
+  const auth = [];
+
+  for (let j = 0; j < SLH.hp; j++) {
+    auth.push(xmssNode(ctx, skSeed, (idx >> j) ^ 1, j, adrs, onLeaf));
+  }
+
+  adrsSetType(adrs, T_WOTS_HASH);
+  adrsSetKeypair(adrs, idx);
+
+  return { wots: wotsSign(ctx, msg, skSeed, adrs), auth };
+}
+
+function xmssPkFromSig(ctx, idx, sig, msg, adrs) {
+  adrsSetType(adrs, T_WOTS_HASH);
+  adrsSetKeypair(adrs, idx);
+
+  let node = wotsPkFromSig(ctx, sig.wots, msg, adrs);
+  adrsSetType(adrs, T_TREE);
+
+  let treeIdx = idx;
+
+  for (let k = 0; k < SLH.hp; k++) {
+    adrsSetHeight(adrs, k + 1);
+
+    if (((idx >> k) & 1) === 0) {
+      treeIdx >>= 1;
+      adrsSetIndex(adrs, treeIdx);
+      node = slhHash(ctx, adrs, node, sig.auth[k]);
+    } else {
+      treeIdx = (treeIdx - 1) >> 1;
+      adrsSetIndex(adrs, treeIdx);
+      node = slhHash(ctx, adrs, sig.auth[k], node);
+    }
+  }
+
+  return node;
+}
+
+function forsSk(ctx, skSeed, adrs, idx) {
+  const skAdrs = adrs.slice();
+  adrsSetType(skAdrs, T_FORS_PRF);
+  adrsSetKeypair(skAdrs, adrsGetKeypair(adrs));
+  adrsSetIndex(skAdrs, idx);
+
+  return slhHash(ctx, skAdrs, skSeed);
+}
+
+function forsNode(ctx, skSeed, i, z, adrs) {
+  if (z === 0) {
+    const sk = forsSk(ctx, skSeed, adrs, i);
+
+    adrsSetHeight(adrs, 0);
+    adrsSetIndex(adrs, i);
+
+    return slhHash(ctx, adrs, sk);
+  }
+
+  const l = forsNode(ctx, skSeed, 2 * i, z - 1, adrs);
+  const r = forsNode(ctx, skSeed, 2 * i + 1, z - 1, adrs);
+
+  adrsSetHeight(adrs, z);
+  adrsSetIndex(adrs, i);
+
+  return slhHash(ctx, adrs, l, r);
+}
+
+function forsIndices(md) {
+  const out = [];
+  const mask = (1 << SLH.a) - 1;
+  let inPos = 0;
+  let bits = 0;
+  let total = 0;
+
+  for (let i = 0; i < SLH.k; i++) {
+    while (bits < SLH.a) {
+      total = ((total << 8) | md[inPos++]) >>> 0;
+      bits += 8;
+    }
+
+    bits -= SLH.a;
+    out.push((total >>> bits) & mask);
+  }
+
+  return out;
+}
+
+function forsSign(ctx, md, skSeed, adrs, onTree) {
+  const idxs = forsIndices(md);
+  const trees = [];
+
+  for (let i = 0; i < SLH.k; i++) {
+    const sk = forsSk(ctx, skSeed, adrs, i * (1 << SLH.a) + idxs[i]);
+    const auth = [];
+
+    for (let j = 0; j < SLH.a; j++) {
+      const s = (idxs[i] >> j) ^ 1;
+      auth.push(forsNode(ctx, skSeed, i * (1 << (SLH.a - j)) + s, j, adrs));
+    }
+
+    trees.push({ sk, auth });
+
+    if (onTree) {
+      onTree(i + 1);
+    }
+  }
+
+  return trees;
+}
+
+function forsPkFromSig(ctx, trees, md, adrs) {
+  const idxs = forsIndices(md);
+  const roots = [];
+
+  for (let i = 0; i < SLH.k; i++) {
+    let treeIdx = i * (1 << SLH.a) + idxs[i];
+
+    adrsSetHeight(adrs, 0);
+    adrsSetIndex(adrs, treeIdx);
+
+    let node = slhHash(ctx, adrs, trees[i].sk);
+
+    for (let j = 0; j < SLH.a; j++) {
+      if (((idxs[i] >> j) & 1) === 0) {
+        treeIdx >>= 1;
+        adrsSetHeight(adrs, j + 1);
+        adrsSetIndex(adrs, treeIdx);
+        node = slhHash(ctx, adrs, node, trees[i].auth[j]);
+      } else {
+        treeIdx = (treeIdx - 1) >> 1;
+        adrsSetHeight(adrs, j + 1);
+        adrsSetIndex(adrs, treeIdx);
+        node = slhHash(ctx, adrs, trees[i].auth[j], node);
+      }
+    }
+
+    roots.push(node);
+  }
+
+  const rootsAdrs = adrs.slice();
+  adrsSetType(rootsAdrs, T_FORS_ROOTS);
+  adrsSetKeypair(rootsAdrs, adrsGetKeypair(adrs));
+
+  return slhHash(ctx, rootsAdrs, ...roots);
+}
+
+function slhKeygen(skSeed, skPrf, pkSeed, onLeaf) {
+  const ctx = slhContext(pkSeed);
+  const adrs = newAdrs();
+  adrs[0] = SLH.d - 1;
+
+  const pkRoot = xmssNode(ctx, skSeed, 0, SLH.hp, adrs, onLeaf);
+
+  return { skSeed, skPrf, pkSeed, pkRoot, hashes: ctx.hashes };
+}
+
+function slhMessageDigest(r, pkSeed, pkRoot, mp) {
+  const inner = sha256(concat(r, pkSeed, pkRoot, mp));
+
+  return sha256(concat(r, pkSeed, inner, be4(0))).slice(0, SLH.m);
+}
+
+function slhSign(key, message, progress) {
+  const mp = concat(new Uint8Array([0, 0]), message);
+  const r = hmacSha256(key.skPrf, concat(key.pkSeed, mp)).slice(0, SLH.n);
+  const digest = slhMessageDigest(r, key.pkSeed, key.pkRoot, mp);
+
+  const md = digest.slice(0, SLH.l1);
+  const idxTree = bytesToBig(digest.slice(SLH.l1, SLH.l1 + SLH.l2)) & ((1n << BigInt(SLH.h - SLH.hp)) - 1n);
+  const idxLeaf = Number(bytesToBig(digest.slice(SLH.l1 + SLH.l2)) & BigInt((1 << SLH.hp) - 1));
+
+  const ctx = slhContext(key.pkSeed);
+  const adrs = newAdrs();
+  adrsSetTree(adrs, idxTree);
+  adrsSetType(adrs, T_FORS_TREE);
+  adrsSetKeypair(adrs, idxLeaf);
+
+  const forsTrees = forsSign(ctx, md, key.skSeed, adrs, (i) => progress && progress('fors', i, SLH.k));
+  const pkFors = forsPkFromSig(ctx, forsTrees, md, adrs);
+
+  const layers = [];
+  const htAdrs = newAdrs();
+  adrsSetTree(htAdrs, idxTree);
+
+  let tree = idxTree;
+  let leaf = idxLeaf;
+  let root = pkFors;
+
+  for (let j = 0; j < SLH.d; j++) {
+    if (j > 0) {
+      leaf = Number(tree & BigInt((1 << SLH.hp) - 1));
+      tree >>= BigInt(SLH.hp);
+      htAdrs[0] = j;
+      adrsSetTree(htAdrs, tree);
+    }
+
+    const s = xmssSign(ctx, root, key.skSeed, leaf, htAdrs);
+    layers.push(s);
+
+    if (j < SLH.d - 1) {
+      root = xmssPkFromSig(ctx, leaf, s, root, htAdrs);
+    }
+
+    if (progress) {
+      progress('ht', j + 1, SLH.d);
+    }
+  }
+
+  const chunks = [r];
+
+  for (const t of forsTrees) {
+    chunks.push(t.sk, ...t.auth);
+  }
+
+  for (const l of layers) {
+    chunks.push(...l.wots, ...l.auth);
+  }
+
+  const sig = concat(...chunks);
+
+  if (sig.length !== SLH.sigSize) {
+    throw new Error('bad signature length ' + sig.length);
+  }
+
+  return { sig, r, digest, md, idxTree, idxLeaf, pkFors, hashes: ctx.hashes };
+}
+
+const OP = Object.freeze({
+  FALSE: 0x00,
+  NEGATE1: 0x4f,
+  IF: 0x63,
+  ELSE: 0x67,
+  ENDIF: 0x68,
+  VERIFY: 0x69,
+  TOALT: 0x6b,
+  FROMALT: 0x6c,
+  DROP: 0x75,
+  DUP: 0x76,
+  NIP: 0x77,
+  OVER: 0x78,
+  PICK: 0x79,
+  ROLL: 0x7a,
+  ROT: 0x7b,
+  SWAP: 0x7c,
+  CAT: 0x7e,
+  SPLIT: 0x7f,
+  NUM2BIN: 0x80,
+  BIN2NUM: 0x81,
+  EQUAL: 0x87,
+  EQUALVERIFY: 0x88,
+  ADD1: 0x8b,
+  ADD: 0x93,
+  SUB: 0x94,
+  DIV: 0x96,
+  MOD: 0x97,
+  LTE: 0xa1,
+  SHA256: 0xa8,
+  HASH160: 0xa9,
+  CHECKSIG: 0xac,
+  CHECKSIGVERIFY: 0xad,
+  PUSHDATA1: 0x4c,
+  PUSHDATA2: 0x4d,
+  PUSHDATA4: 0x4e,
+  SMALL: 0x50,
+});
+
+const OP_NAMES = {};
+
+for (const [k, v] of Object.entries(OP)) {
+  OP_NAMES[v] = 'OP_' + k;
+}
+
+OP_NAMES[0x4f] = 'OP_1NEGATE';
+OP_NAMES[0x8b] = 'OP_1ADD';
+
+function scriptNum(value) {
+  let v = BigInt(value);
+
+  if (v === 0n) {
+    return new Uint8Array(0);
+  }
+
+  const neg = v < 0n;
+
+  if (neg) {
+    v = -v;
+  }
+
+  const bytes = [];
+
+  while (v > 0n) {
+    bytes.push(Number(v & 0xffn));
+    v >>= 8n;
+  }
+
+  if (bytes[bytes.length - 1] & 0x80) {
+    bytes.push(neg ? 0x80 : 0x00);
+  } else if (neg) {
+    bytes[bytes.length - 1] |= 0x80;
+  }
+
+  return Uint8Array.from(bytes);
+}
+
+function pow2(n) {
+  return 1n << BigInt(n);
+}
+
+class Emitter {
+  constructor() {
+    this.code = [];
+    this.stack = [];
+    this.marks = [];
+  }
+
+  mark(label, kind, extra) {
+    this.marks.push({ label, kind, start: this.code.length, ...(extra || {}) });
+  }
+
+  rawPush(data) {
+    const c = this.code;
+    const n = data.length;
+
+    if (n === 0) {
+      c.push(OP.FALSE);
+    } else if (n === 1 && data[0] >= 1 && data[0] <= 16) {
+      c.push(OP.SMALL + data[0]);
+    } else if (n === 1 && data[0] === 0x81) {
+      c.push(OP.NEGATE1);
+    } else if (n <= 75) {
+      c.push(n);
+    } else if (n <= 0xff) {
+      c.push(OP.PUSHDATA1, n);
+    } else if (n <= 0xffff) {
+      c.push(OP.PUSHDATA2, n & 255, n >> 8);
+    } else {
+      c.push(OP.PUSHDATA4, n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255);
+    }
+
+    if (n > 0 && !(n === 1 && (data[0] <= 16 || data[0] === 0x81) && data[0] !== 0)) {
+      for (let i = 0; i < n; i++) {
+        c.push(data[i]);
+      }
+    }
+  }
+
+  rawNum(n) {
+    this.rawPush(scriptNum(n));
+  }
+
+  push(data, name) {
+    this.rawPush(data);
+    this.stack.push(name || '');
+  }
+
+  pushInt(v, name) {
+    this.rawPush(scriptNum(v));
+    this.stack.push(name || '');
+  }
+
+  pushSmall(n, name) {
+    this.rawNum(n);
+    this.stack.push(name || '');
+  }
+
+  emit(b) {
+    this.code.push(b);
+  }
+
+  pop(n) {
+    if (this.stack.length < n) {
+      throw new Error('symbolic stack underflow');
+    }
+
+    this.stack.length -= n;
+  }
+
+  depthOf(name) {
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      if (this.stack[i] === name) {
+        return this.stack.length - 1 - i;
+      }
+    }
+
+    throw new Error('unknown stack item ' + name);
+  }
+
+  name(n) {
+    this.stack[this.stack.length - 1] = n;
+  }
+
+  nameAt(fromTop, n) {
+    this.stack[this.stack.length - 1 - fromTop] = n;
+  }
+
+  rename(a, b) {
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      if (this.stack[i] === a) {
+        this.stack[i] = b;
+
+        return;
+      }
+    }
+
+    throw new Error('unknown stack item ' + a);
+  }
+
+  cat() {
+    this.emit(OP.CAT);
+    this.pop(2);
+    this.stack.push('');
+  }
+
+  swap() {
+    this.emit(OP.SWAP);
+
+    const n = this.stack.length;
+    [this.stack[n - 1], this.stack[n - 2]] = [this.stack[n - 2], this.stack[n - 1]];
+  }
+
+  rot() {
+    this.emit(OP.ROT);
+
+    const n = this.stack.length;
+    const a = this.stack[n - 3];
+    this.stack[n - 3] = this.stack[n - 2];
+    this.stack[n - 2] = this.stack[n - 1];
+    this.stack[n - 1] = a;
+  }
+
+  drop() {
+    this.emit(OP.DROP);
+    this.pop(1);
+  }
+
+  nip() {
+    this.emit(OP.NIP);
+
+    const n = this.stack.length;
+    this.stack[n - 2] = this.stack[n - 1];
+    this.pop(1);
+  }
+
+  dup() {
+    this.emit(OP.DUP);
+    this.stack.push('');
+  }
+
+  unary(op) {
+    this.emit(op);
+    this.pop(1);
+    this.stack.push('');
+  }
+
+  binary(op) {
+    this.emit(op);
+    this.pop(2);
+    this.stack.push('');
+  }
+
+  sha256() {
+    this.unary(OP.SHA256);
+  }
+
+  split(pos) {
+    this.rawNum(pos);
+    this.emit(OP.SPLIT);
+    this.pop(1);
+    this.stack.push('', '');
+  }
+
+  trunc(n) {
+    this.rawNum(n);
+    this.emit(OP.SPLIT);
+    this.emit(OP.DROP);
+  }
+
+  pick(name) {
+    const d = this.depthOf(name);
+
+    if (d === 0) {
+      this.emit(OP.DUP);
+    } else if (d === 1) {
+      this.emit(OP.OVER);
+    } else {
+      this.rawNum(d);
+      this.emit(OP.PICK);
+    }
+
+    this.stack.push('');
+  }
+
+  roll(name) {
+    const d = this.depthOf(name);
+
+    if (d === 0) {
+      return;
+    }
+
+    if (d === 1) {
+      this.emit(OP.SWAP);
+    } else if (d === 2) {
+      this.emit(OP.ROT);
+    } else {
+      this.rawNum(d);
+      this.emit(OP.ROLL);
+    }
+
+    const idx = this.stack.length - 1 - d;
+    const item = this.stack[idx];
+    this.stack.splice(idx, 1);
+    this.stack.push(item);
+  }
+
+  dropNamed(name) {
+    this.roll(name);
+    this.drop();
+  }
+
+  reverse(n) {
+    if (n <= 1) {
+      return;
+    }
+
+    for (let i = 0; i < n - 1; i++) {
+      this.split(1);
+    }
+
+    for (let i = 0; i < n - 1; i++) {
+      this.swap();
+      this.cat();
+    }
+  }
+
+  beToNum(nbytes) {
+    this.reverse(nbytes);
+    this.push(Uint8Array.of(0), '');
+    this.cat();
+    this.unary(OP.BIN2NUM);
+  }
+
+  numToBE(width) {
+    this.rawNum(width);
+    this.emit(OP.NUM2BIN);
+    this.pop(1);
+    this.stack.push('');
+    this.reverse(width);
+  }
+
+  divConst(v) {
+    this.pushInt(v, '');
+    this.binary(OP.DIV);
+  }
+
+  modConst(v) {
+    this.pushInt(v, '');
+    this.binary(OP.MOD);
+  }
+}
+
+function consumptionOrder() {
+  const order = ['M', 'R'];
+
+  for (let i = 0; i < SLH.k; i++) {
+    order.push('fsk' + i);
+
+    for (let j = 0; j < SLH.a; j++) {
+      order.push('fau' + i + '_' + j);
+    }
+  }
+
+  for (let l = 0; l < SLH.d; l++) {
+    for (let c = 0; c < SLH.len; c++) {
+      order.push('w' + l + '_' + c);
+    }
+
+    for (let k = 0; k < SLH.hp; k++) {
+      order.push('hau' + l + '_' + k);
+    }
+  }
+
+  return order;
+}
+
+class LockGen {
+  constructor(e, pkSeed, pkRoot) {
+    this.e = e;
+    this.pkSeed = pkSeed;
+    this.pkRoot = pkRoot;
+    this.seedPad = new Uint8Array(64);
+    this.seedPad.set(pkSeed, 0);
+  }
+
+  run() {
+    const e = this.e;
+    const order = consumptionOrder();
+
+    for (let i = order.length - 1; i >= 0; i--) {
+      e.stack.push(order[i]);
+    }
+
+    this.hashMessage();
+    this.parseDigest();
+    this.fors();
+
+    for (let l = 0; l < SLH.d; l++) {
+      this.layer(l);
+    }
+
+    if (e.stack.length !== 1) {
+      throw new Error('final stack has ' + e.stack.length + ' items');
+    }
+  }
+
+  hashMessage() {
+    const e = this.e;
+
+    e.mark('Hash the message', 'hmsg');
+    e.roll('M');
+    e.push(Uint8Array.of(0, 0), '');
+    e.swap();
+    e.cat();
+
+    e.push(concat(this.pkSeed, this.pkRoot), '');
+    e.swap();
+    e.cat();
+
+    e.pick('R');
+    e.swap();
+    e.cat();
+    e.sha256();
+    e.name('inner');
+
+    e.roll('R');
+    e.push(this.pkSeed, '');
+    e.cat();
+    e.swap();
+    e.cat();
+
+    e.push(be4(0), '');
+    e.cat();
+    e.sha256();
+
+    e.split(SLH.m);
+    e.drop();
+  }
+
+  parseDigest() {
+    const e = this.e;
+
+    e.mark('Split the digest into indexes', 'parse');
+    e.split(SLH.l1);
+    e.nameAt(1, 'md');
+    e.nameAt(0, 'rest');
+    e.split(SLH.l2);
+    e.nameAt(1, 'tb');
+    e.nameAt(0, 'lb');
+
+    e.beToNum(SLH.l3);
+    e.modConst(pow2(SLH.hp));
+    e.name('leaf');
+
+    e.roll('tb');
+    e.beToNum(SLH.l2);
+    e.modConst(pow2(SLH.h - SLH.hp));
+    e.name('tree');
+
+    e.roll('md');
+    e.beToNum(SLH.l1);
+    e.name('md');
+  }
+
+  addrBytes() {
+    const e = this.e;
+
+    e.pick('tree');
+    e.numToBE(8);
+    e.name('treeB');
+
+    e.pick('leaf');
+    e.numToBE(4);
+    e.name('leafB');
+  }
+
+  prefix(layer, typ, withLeaf, tail, name) {
+    const e = this.e;
+
+    e.push(concat(this.seedPad, Uint8Array.of(layer)), '');
+    e.pick('treeB');
+    e.cat();
+    e.push(Uint8Array.of(typ), '');
+    e.cat();
+
+    if (withLeaf) {
+      e.pick('leafB');
+      e.cat();
+    }
+
+    if (tail && tail.length > 0) {
+      e.push(tail, '');
+      e.cat();
+    }
+
+    e.name(name);
+  }
+
+  condSwap(bitName, shift) {
+    const e = this.e;
+
+    e.pick(bitName);
+
+    if (shift > 0) {
+      e.divConst(pow2(shift));
+    }
+
+    e.modConst(2n);
+    e.emit(OP.IF);
+    e.emit(OP.SWAP);
+    e.emit(OP.ENDIF);
+    e.pop(1);
+
+    const n = e.stack.length;
+    e.stack[n - 1] = '';
+    e.stack[n - 2] = '';
+  }
+
+  hashTree(prefixName, height, indexName, indexShift) {
+    const e = this.e;
+
+    e.pick(indexName);
+    e.divConst(pow2(indexShift));
+    e.numToBE(4);
+    e.push(be4(height), '');
+    e.swap();
+    e.cat();
+    e.pick(prefixName);
+    e.swap();
+    e.cat();
+    e.swap();
+    e.cat();
+    e.sha256();
+    e.trunc(SLH.n);
+  }
+
+  fors() {
+    const e = this.e;
+
+    e.mark('FORS setup', 'fors-setup');
+    this.addrBytes();
+    this.prefix(0, 3, true, null, 'PF');
+    this.prefix(0, 4, true, new Uint8Array(8), 'PR');
+
+    for (let i = 0; i < SLH.k; i++) {
+      e.mark('FORS tree ' + (i + 1), 'fors', { tree: i });
+
+      const shift = 8 * SLH.l1 - (i + 1) * SLH.a;
+
+      e.pick('md');
+
+      if (shift > 0) {
+        e.divConst(pow2(shift));
+      }
+
+      e.modConst(pow2(SLH.a));
+      e.name('idx');
+
+      e.pick('idx');
+      e.pushInt(BigInt(i) << BigInt(SLH.a), '');
+      e.binary(OP.ADD);
+      e.name('ti');
+
+      e.roll('fsk' + i);
+      e.pick('ti');
+      e.numToBE(4);
+      e.push(be4(0), '');
+      e.swap();
+      e.cat();
+      e.pick('PF');
+      e.swap();
+      e.cat();
+      e.swap();
+      e.cat();
+      e.sha256();
+      e.trunc(SLH.n);
+      e.name('node');
+
+      for (let j = 0; j < SLH.a; j++) {
+        e.roll('fau' + i + '_' + j);
+        this.condSwap('idx', j);
+        e.cat();
+        this.hashTree('PF', j + 1, 'ti', j + 1);
+        e.name('node');
+      }
+
+      if (i === 0) {
+        e.name('froots');
+      } else {
+        e.roll('froots');
+        e.swap();
+        e.cat();
+        e.name('froots');
+      }
+
+      e.dropNamed('ti');
+      e.dropNamed('idx');
+    }
+
+    e.mark('FORS public key', 'fors-pk');
+    e.roll('PR');
+    e.swap();
+    e.cat();
+    e.sha256();
+    e.trunc(SLH.n);
+    e.name('node');
+
+    e.dropNamed('PF');
+    e.dropNamed('md');
+    e.dropNamed('treeB');
+    e.dropNamed('leafB');
+  }
+
+  digits() {
+    const e = this.e;
+
+    e.roll('node');
+
+    for (let t = 0; t < SLH.n; t++) {
+      e.split(1);
+      e.swap();
+      e.push(Uint8Array.of(0), '');
+      e.cat();
+      e.unary(OP.BIN2NUM);
+      e.dup();
+      e.divConst(16n);
+      e.swap();
+      e.modConst(16n);
+      e.nameAt(1, 'dg' + 2 * t);
+      e.nameAt(0, 'dg' + (2 * t + 1));
+      e.rot();
+    }
+
+    e.drop();
+    e.pushSmall(0, '');
+
+    for (let i = 0; i < 2 * SLH.n; i++) {
+      e.pick('dg' + i);
+      e.binary(OP.ADD);
+    }
+
+    e.pushInt(BigInt(2 * SLH.n * (SLH.w - 1)), '');
+    e.swap();
+    e.binary(OP.SUB);
+
+    e.dup();
+    e.divConst(256n);
+    e.modConst(16n);
+    e.swap();
+    e.dup();
+    e.divConst(16n);
+    e.modConst(16n);
+    e.swap();
+    e.modConst(16n);
+
+    e.nameAt(2, 'dg' + 2 * SLH.n);
+    e.nameAt(1, 'dg' + (2 * SLH.n + 1));
+    e.nameAt(0, 'dg' + (2 * SLH.n + 2));
+  }
+
+  chainBlocks() {
+    const e = this.e;
+
+    for (let s = 0; s < SLH.w - 1; s++) {
+      e.emit(OP.DUP);
+      e.rawNum(s);
+      e.emit(OP.LTE);
+      e.emit(OP.IF);
+      e.emit(OP.SWAP);
+      e.rawNum(2);
+      e.emit(OP.PICK);
+
+      if (s === 0) {
+        e.rawPush(Uint8Array.of(0));
+      } else {
+        e.rawNum(s);
+      }
+
+      e.emit(OP.CAT);
+      e.emit(OP.SWAP);
+      e.emit(OP.CAT);
+      e.emit(OP.SHA256);
+      e.rawNum(SLH.n);
+      e.emit(OP.SPLIT);
+      e.emit(OP.DROP);
+      e.emit(OP.SWAP);
+      e.emit(OP.ENDIF);
+    }
+  }
+
+  layer(l) {
+    const e = this.e;
+
+    e.mark('Layer ' + (l + 1) + ': addresses', 'ht-setup', { layer: l });
+    this.addrBytes();
+    this.prefix(l, 0, true, null, 'PW');
+    this.prefix(l, 1, true, new Uint8Array(8), 'PKp');
+    this.prefix(l, 2, false, new Uint8Array(4), 'PT');
+    e.dropNamed('treeB');
+    e.dropNamed('leafB');
+
+    e.mark('Layer ' + (l + 1) + ': read digits', 'ht-digits', { layer: l });
+    this.digits();
+
+    for (let c = 0; c < SLH.len; c++) {
+      e.mark('Layer ' + (l + 1) + ': hash chain ' + (c + 1), 'ht-chain', { layer: l, chain: c });
+
+      e.pick('PW');
+      e.push(concat(be4(c), Uint8Array.of(0, 0, 0)), '');
+      e.cat();
+      e.name('Pc');
+
+      e.roll('w' + l + '_' + c);
+      e.roll('dg' + c);
+
+      this.chainBlocks();
+
+      e.drop();
+      e.nip();
+
+      if (c === 0) {
+        e.name('accW');
+      } else {
+        e.roll('accW');
+        e.swap();
+        e.cat();
+        e.name('accW');
+      }
+    }
+
+    e.mark('Layer ' + (l + 1) + ': climb the tree', 'ht-auth', { layer: l });
+    e.roll('PKp');
+    e.swap();
+    e.cat();
+    e.sha256();
+    e.trunc(SLH.n);
+    e.name('cur');
+
+    for (let k = 0; k < SLH.hp; k++) {
+      e.roll('hau' + l + '_' + k);
+      this.condSwap('leaf', k);
+      e.cat();
+      this.hashTree('PT', k + 1, 'leaf', k + 1);
+      e.name('cur');
+    }
+
+    e.rename('cur', 'node');
+    e.dropNamed('PW');
+    e.dropNamed('PT');
+
+    if (l < SLH.d - 1) {
+      e.mark('Layer ' + (l + 1) + ': next indexes', 'ht-next', { layer: l });
+      e.pick('tree');
+      e.modConst(pow2(SLH.hp));
+      e.name('leaf2');
+
+      e.pick('tree');
+      e.divConst(pow2(SLH.hp));
+      e.name('tree2');
+
+      e.dropNamed('leaf');
+      e.dropNamed('tree');
+      e.rename('leaf2', 'leaf');
+      e.rename('tree2', 'tree');
+
+      return;
+    }
+
+    e.mark('Compare with the public root', 'final');
+    e.dropNamed('leaf');
+    e.dropNamed('tree');
+    e.push(this.pkRoot, '');
+    e.binary(OP.EQUAL);
+  }
+}
+
+function buildHybridLock(pubKeyHash, pkSeed, pkRoot) {
+  const e = new Emitter();
+
+  e.mark('ECDSA gate and message hash', 'gate');
+  e.emit(OP.DUP);
+  e.emit(OP.HASH160);
+  e.rawPush(pubKeyHash);
+  e.emit(OP.EQUALVERIFY);
+  e.emit(OP.OVER);
+  e.emit(OP.SHA256);
+  e.emit(OP.TOALT);
+  e.emit(OP.CHECKSIGVERIFY);
+  e.emit(OP.FROMALT);
+
+  new LockGen(e, pkSeed, pkRoot).run();
+
+  const marks = e.marks.map((m, i) => ({
+    ...m,
+    end: i + 1 < e.marks.length ? e.marks[i + 1].start : e.code.length,
+  }));
+
+  return { code: Uint8Array.from(e.code), marks };
+}
+
+function buildSlhOnlyLock(pkSeed, pkRoot) {
+  const e = new Emitter();
+
+  new LockGen(e, pkSeed, pkRoot).run();
+
+  return Uint8Array.from(e.code);
+}
+
+function buildHybridUnlock(slhSig, ecdsaSigWithType, pubKey) {
+  const e = new Emitter();
+  const chunks = [];
+
+  for (let o = 0; o < slhSig.length; o += SLH.n) {
+    chunks.push(slhSig.subarray(o, o + SLH.n));
+  }
+
+  for (let i = chunks.length - 1; i >= 0; i--) {
+    e.rawPush(chunks[i]);
+  }
+
+  e.rawPush(ecdsaSigWithType);
+  e.rawPush(pubKey);
+
+  return Uint8Array.from(e.code);
+}
+
+function buildP2pkhLock(pubKeyHash) {
+  const e = new Emitter();
+
+  e.emit(OP.DUP);
+  e.emit(OP.HASH160);
+  e.rawPush(pubKeyHash);
+  e.emit(OP.EQUALVERIFY);
+  e.emit(OP.CHECKSIG);
+
+  return Uint8Array.from(e.code);
+}
+
+function buildP2pkhUnlock(sigWithType, pubKey) {
+  const e = new Emitter();
+
+  e.rawPush(sigWithType);
+  e.rawPush(pubKey);
+
+  return Uint8Array.from(e.code);
+}
+
+function le4(v) {
+  return Uint8Array.of(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255);
+}
+
+function le8(v) {
+  const out = new Uint8Array(8);
+  let x = BigInt(v);
+
+  for (let i = 0; i < 8; i++) {
+    out[i] = Number(x & 0xffn);
+    x >>= 8n;
+  }
+
+  return out;
+}
+
+function varint(n) {
+  if (n < 0xfd) {
+    return Uint8Array.of(n);
+  }
+
+  if (n <= 0xffff) {
+    return Uint8Array.of(0xfd, n & 255, n >> 8);
+  }
+
+  return Uint8Array.of(0xfe, n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255);
+}
+
+function txSerialize(tx) {
+  const parts = [le4(tx.version), varint(tx.inputs.length)];
+
+  for (const i of tx.inputs) {
+    parts.push(i.txid, le4(i.vout), varint(i.script.length), i.script, le4(i.sequence));
+  }
+
+  parts.push(varint(tx.outputs.length));
+
+  for (const o of tx.outputs) {
+    parts.push(le8(o.value), varint(o.script.length), o.script);
+  }
+
+  parts.push(le4(tx.locktime));
+
+  return concat(...parts);
+}
+
+function txParse(buf) {
+  let o = 0;
+
+  const u32 = () => {
+    const v = (buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16) | (buf[o + 3] << 24)) >>> 0;
+    o += 4;
+
+    return v;
+  };
+
+  const vi = () => {
+    const b = buf[o++];
+
+    if (b < 0xfd) {
+      return b;
+    }
+
+    if (b === 0xfd) {
+      const v = buf[o] | (buf[o + 1] << 8);
+      o += 2;
+
+      return v;
+    }
+
+    return u32();
+  };
+
+  const take = (n) => {
+    const s = buf.slice(o, o + n);
+    o += n;
+
+    return s;
+  };
+
+  const version = u32();
+  const inputs = [];
+
+  for (let n = vi(); n > 0; n--) {
+    const txid = take(32);
+    const vout = u32();
+    const script = take(vi());
+    const sequence = u32();
+    inputs.push({ txid, vout, script, sequence });
+  }
+
+  const outputs = [];
+
+  for (let n = vi(); n > 0; n--) {
+    const lo = BigInt(u32());
+    const hi = BigInt(u32());
+    const script = take(vi());
+    outputs.push({ value: (hi << 32n) | lo, script });
+  }
+
+  const locktime = u32();
+
+  return { version, inputs, outputs, locktime };
+}
+
+function txId(tx) {
+  return sha256d(txSerialize(tx));
+}
+
+function sighashForkId(tx, inputIdx, scriptCode, prevValue, hashType) {
+  const hashPrevouts = sha256d(concat(...tx.inputs.map((i) => concat(i.txid, le4(i.vout)))));
+  const hashSequence = sha256d(concat(...tx.inputs.map((i) => le4(i.sequence))));
+  const hashOutputs = sha256d(concat(...tx.outputs.map((o) => concat(le8(o.value), varint(o.script.length), o.script))));
+  const inp = tx.inputs[inputIdx];
+
+  return sha256d(
+    concat(
+      le4(tx.version),
+      hashPrevouts,
+      hashSequence,
+      inp.txid,
+      le4(inp.vout),
+      varint(scriptCode.length),
+      scriptCode,
+      le8(prevValue),
+      le4(inp.sequence),
+      hashOutputs,
+      le4(tx.locktime),
+      le4(hashType),
+    ),
+  );
+}
+
+function parseScript(bytes) {
+  const ops = [];
+  let i = 0;
+
+  while (i < bytes.length) {
+    const off = i;
+    const op = bytes[i++];
+    let data = null;
+
+    if (op === 0) {
+      data = new Uint8Array(0);
+    } else if (op <= 75) {
+      data = bytes.subarray(i, i + op);
+      i += op;
+    } else if (op === OP.PUSHDATA1) {
+      const n = bytes[i];
+      data = bytes.subarray(i + 1, i + 1 + n);
+      i += 1 + n;
+    } else if (op === OP.PUSHDATA2) {
+      const n = bytes[i] | (bytes[i + 1] << 8);
+      data = bytes.subarray(i + 2, i + 2 + n);
+      i += 2 + n;
+    } else if (op === OP.PUSHDATA4) {
+      const n = (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0;
+      data = bytes.subarray(i + 4, i + 4 + n);
+      i += 4 + n;
+    } else if (op === OP.NEGATE1) {
+      data = Uint8Array.of(0x81);
+    } else if (op >= 0x51 && op <= 0x60) {
+      data = Uint8Array.of(op - 0x50);
+    }
+
+    if (data !== null && data.length !== 0 && i > bytes.length) {
+      throw new Error('truncated push');
+    }
+
+    ops.push({ off, op, data });
+  }
+
+  return ops;
+}
+
+function numFromBytes(b) {
+  if (b.length === 0) {
+    return 0n;
+  }
+
+  let v = 0n;
+
+  for (let i = b.length - 1; i >= 0; i--) {
+    v = (v << 8n) | BigInt(i === b.length - 1 ? b[i] & 0x7f : b[i]);
+  }
+
+  return b[b.length - 1] & 0x80 ? -v : v;
+}
+
+function minimalNum(b) {
+  if (b.length === 0) {
+    return b;
+  }
+
+  const bb = Array.from(b);
+  const sign = bb[bb.length - 1] & 0x80;
+  bb[bb.length - 1] &= 0x7f;
+
+  while (bb.length > 0 && bb[bb.length - 1] === 0) {
+    bb.pop();
+  }
+
+  if (bb.length === 0) {
+    return new Uint8Array(0);
+  }
+
+  if (bb[bb.length - 1] & 0x80) {
+    bb.push(sign ? 0x80 : 0);
+  } else if (sign) {
+    bb[bb.length - 1] |= 0x80;
+  }
+
+  return Uint8Array.from(bb);
+}
+
+function castBool(b) {
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] !== 0) {
+      return !(i === b.length - 1 && b[i] === 0x80);
+    }
+  }
+
+  return false;
+}
+
+const TRUE_BYTES = Uint8Array.of(1);
+const FALSE_BYTES = new Uint8Array(0);
+
+function runScripts(unlockBytes, lockBytes, ctx, opts) {
+  opts = opts || {};
+
+  const stats = { steps: 0, sha256: 0, maxDepth: 0, lockOps: 0 };
+  const trace = [];
+  const depthSeries = [];
+  const stack = [];
+  const alt = [];
+  const marks = opts.marks || [];
+  let markPtr = -1;
+
+  const pop = () => {
+    if (stack.length === 0) {
+      throw new Error('stack underflow');
+    }
+
+    return stack.pop();
+  };
+
+  const popNum = () => numFromBytes(pop());
+
+  const runOps = (ops, isLock) => {
+    const cond = [];
+
+    for (let pc = 0; pc < ops.length; pc++) {
+      const { off, op, data } = ops[pc];
+      const executing = cond.every((c) => c);
+
+      if (isLock && marks.length) {
+        while (markPtr + 1 < marks.length && off >= marks[markPtr + 1].start) {
+          markPtr++;
+
+          trace.push({
+            mark: markPtr,
+            step: stats.steps,
+            depth: stack.length,
+            sha256: stats.sha256,
+            top: stack.length ? toHex(stack[stack.length - 1].subarray(0, 8)) : '',
+          });
+        }
+      }
+
+      if (op === OP.IF) {
+        let v = false;
+
+        if (executing) {
+          const top = pop();
+
+          if (top.length > 1 || (top.length === 1 && top[0] !== 1)) {
+            throw new Error('OP_IF needs a minimal boolean');
+          }
+
+          v = castBool(top);
+        }
+
+        cond.push(v);
+        stats.steps++;
+
+        continue;
+      }
+
+      if (op === OP.ELSE) {
+        if (cond.length === 0) {
+          throw new Error('OP_ELSE without OP_IF');
+        }
+
+        cond[cond.length - 1] = !cond[cond.length - 1];
+        stats.steps++;
+
+        continue;
+      }
+
+      if (op === OP.ENDIF) {
+        if (cond.length === 0) {
+          throw new Error('OP_ENDIF without OP_IF');
+        }
+
+        cond.pop();
+        stats.steps++;
+
+        continue;
+      }
+
+      if (!executing) {
+        continue;
+      }
+
+      stats.steps++;
+
+      if (isLock) {
+        stats.lockOps++;
+      }
+
+      if (data !== null) {
+        stack.push(data);
+      } else {
+        execOp(op);
+      }
+
+      if (stack.length > stats.maxDepth) {
+        stats.maxDepth = stack.length;
+      }
+
+      if (isLock && stats.steps % 500 === 0) {
+        depthSeries.push([stats.steps, stack.length]);
+      }
+    }
+
+    if (cond.length) {
+      throw new Error('unbalanced conditional');
+    }
+  };
+
+  const execOp = (op) => {
+    switch (op) {
+      case OP.DUP: {
+        const a = pop();
+        stack.push(a, a);
+        break;
+      }
+      case OP.OVER: {
+        const b = pop();
+        const a = pop();
+        stack.push(a, b, a);
+        break;
+      }
+      case OP.SWAP: {
+        const b = pop();
+        const a = pop();
+        stack.push(b, a);
+        break;
+      }
+      case OP.ROT: {
+        const c = pop();
+        const b = pop();
+        const a = pop();
+        stack.push(b, c, a);
+        break;
+      }
+      case OP.DROP:
+        pop();
+        break;
+      case OP.NIP: {
+        const b = pop();
+        pop();
+        stack.push(b);
+        break;
+      }
+      case OP.PICK:
+      case OP.ROLL: {
+        const n = Number(popNum());
+
+        if (n < 0 || n >= stack.length) {
+          throw new Error('invalid stack depth');
+        }
+
+        const idx = stack.length - 1 - n;
+
+        if (op === OP.PICK) {
+          stack.push(stack[idx]);
+        } else {
+          stack.push(stack.splice(idx, 1)[0]);
+        }
+
+        break;
+      }
+      case OP.TOALT:
+        alt.push(pop());
+        break;
+      case OP.FROMALT:
+        if (alt.length === 0) {
+          throw new Error('alt stack empty');
+        }
+
+        stack.push(alt.pop());
+        break;
+      case OP.CAT: {
+        const b = pop();
+        const a = pop();
+        stack.push(concat(a, b));
+        break;
+      }
+      case OP.SPLIT: {
+        const n = Number(popNum());
+        const a = pop();
+
+        if (n < 0 || n > a.length) {
+          throw new Error('invalid split position');
+        }
+
+        stack.push(a.slice(0, n), a.slice(n));
+        break;
+      }
+      case OP.NUM2BIN: {
+        const size = Number(popNum());
+        const m = minimalNum(pop());
+
+        if (m.length > size) {
+          throw new Error('impossible encoding');
+        }
+
+        if (m.length === size) {
+          stack.push(m);
+          break;
+        }
+
+        const out = new Uint8Array(size);
+        let sign = 0;
+
+        if (m.length) {
+          out.set(m, 0);
+          sign = out[m.length - 1] & 0x80;
+          out[m.length - 1] &= 0x7f;
+        }
+
+        out[size - 1] |= sign;
+        stack.push(out);
+        break;
+      }
+      case OP.BIN2NUM:
+        stack.push(minimalNum(pop()));
+        break;
+      case OP.EQUAL: {
+        const b = pop();
+        const a = pop();
+        stack.push(bytesEqual(a, b) ? TRUE_BYTES : FALSE_BYTES);
+        break;
+      }
+      case OP.EQUALVERIFY: {
+        const b = pop();
+        const a = pop();
+
+        if (!bytesEqual(a, b)) {
+          throw new Error('OP_EQUALVERIFY failed');
+        }
+
+        break;
+      }
+      case OP.VERIFY:
+        if (!castBool(pop())) {
+          throw new Error('OP_VERIFY failed');
+        }
+
+        break;
+      case OP.ADD: {
+        const b = popNum();
+        const a = popNum();
+        stack.push(scriptNum(a + b));
+        break;
+      }
+      case OP.SUB: {
+        const b = popNum();
+        const a = popNum();
+        stack.push(scriptNum(a - b));
+        break;
+      }
+      case OP.ADD1:
+        stack.push(scriptNum(popNum() + 1n));
+        break;
+      case OP.DIV: {
+        const b = popNum();
+        const a = popNum();
+
+        if (b === 0n) {
+          throw new Error('division by zero');
+        }
+
+        stack.push(scriptNum(a / b));
+        break;
+      }
+      case OP.MOD: {
+        const b = popNum();
+        const a = popNum();
+
+        if (b === 0n) {
+          throw new Error('modulo by zero');
+        }
+
+        stack.push(scriptNum(a % b));
+        break;
+      }
+      case OP.LTE: {
+        const b = popNum();
+        const a = popNum();
+        stack.push(a <= b ? TRUE_BYTES : FALSE_BYTES);
+        break;
+      }
+      case OP.SHA256:
+        stats.sha256++;
+        stack.push(sha256(pop()));
+        break;
+      case OP.HASH160:
+        stack.push(hash160(pop()));
+        break;
+      case OP.CHECKSIG:
+      case OP.CHECKSIGVERIFY: {
+        const pub = pop();
+        const sig = pop();
+        let ok = false;
+
+        if (sig.length > 1) {
+          const hashType = sig[sig.length - 1];
+
+          if (hashType === 0x41 && ctx) {
+            const digest = sighashForkId(ctx.tx, ctx.inputIndex, ctx.lockScript, ctx.prevValue, hashType);
+            ok = ecVerify(digest, sig.subarray(0, sig.length - 1), pub);
+          }
+        }
+
+        if (op === OP.CHECKSIGVERIFY) {
+          if (!ok) {
+            throw new Error('signature not empty on failed checksig');
+          }
+        } else {
+          stack.push(ok ? TRUE_BYTES : FALSE_BYTES);
+        }
+
+        break;
+      }
+      default:
+        throw new Error('unsupported opcode 0x' + op.toString(16));
+    }
+  };
+
+  const result = { ok: false, error: null, stats, trace, depthSeries };
+
+  try {
+    const unlockOps = parseScript(unlockBytes);
+
+    for (const o of unlockOps) {
+      if (o.data === null) {
+        throw new Error('unlocking script must only push data');
+      }
+    }
+
+    runOps(unlockOps, false);
+
+    const lockOps = opts.lockOps || parseScript(lockBytes);
+    runOps(lockOps, true);
+
+    if (stack.length !== 1) {
+      throw new Error('stack not clean: ' + stack.length + ' items left');
+    }
+
+    if (!castBool(stack[0])) {
+      throw new Error('false stack entry at end of script execution');
+    }
+
+    result.ok = true;
+  } catch (err) {
+    result.error = err.message;
+  }
+
+  result.finalDepth = stack.length;
+
+  return result;
+}
+
+function labelMac(seed, name, index, counter) {
+  return hmacSha256(seed, concat(utf8('qsv/' + name + '/'), be4(index), Uint8Array.of(counter)));
+}
+
+function deriveKeys(seed, index, onLeaf) {
+  let ecdsaPriv = null;
+
+  for (let c = 0; c < 256; c++) {
+    const cand = labelMac(seed, 'ecdsa', index, c);
+    const v = bytesToBig(cand);
+
+    if (v > 0n && v < SECP_N) {
+      ecdsaPriv = cand;
+
+      break;
+    }
+  }
+
+  if (!ecdsaPriv) {
+    throw new Error('no valid ECDSA scalar');
+  }
+
+  const ecdsaPub = ecPublicKey(ecdsaPriv);
+  const skSeed = labelMac(seed, 'slh/skseed', index, 0).slice(0, SLH.n);
+  const skPrf = labelMac(seed, 'slh/skprf', index, 0).slice(0, SLH.n);
+  const pkSeed = labelMac(seed, 'slh/pkseed', index, 0).slice(0, SLH.n);
+  const slh = slhKeygen(skSeed, skPrf, pkSeed, onLeaf);
+
+  return { ecdsaPriv, ecdsaPub, ecdsaHash160: hash160(ecdsaPub), skSeed, skPrf, pkSeed, pkRoot: slh.pkRoot };
+}
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const short = (b, n) => {
+  const h = toHex(b);
+
+  return h.length > (n || 40) * 2 ? h.slice(0, (n || 40)) + '…' + h.slice(-16) : h;
+};
+const COLORS = { gate: '--c5', hmsg: '--c1', parse: '--c1', 'fors-setup': '--c2', fors: '--c2', 'fors-pk': '--c2', 'ht-setup': '--c3', 'ht-digits': '--c4', 'ht-chain': '--c4', 'ht-auth': '--c3', 'ht-next': '--c3', final: '--c6' };
+const cssVar = (k) => 'var(' + (COLORS[k] || '--c7') + ')';
+const KINDS = [
+  ['gate', 'ECDSA gate (checks the key and the transaction)'],
+  ['hmsg', 'SLH-DSA: hash the message M'],
+  ['fors', 'SLH-DSA: FORS (14 trees)'],
+  ['ht-chain', 'SLH-DSA: WOTS+ hash chains (7 layers x 35)'],
+  ['ht-auth', 'SLH-DSA: Merkle climb'],
+  ['final', 'Compare with public root'],
+];
+
+const S = { seed: null, keys: null, lock: null, tx: null, prevTx: null, sigT: null, M: null, slh: null, unlock: null, run: null, dest: null };
+
+function legend(items) {
+  return '<div class="legend">' + items.map(([k, t]) => `<span><i style="background:${cssVar(k)}"></i>${esc(t)}</span>`).join('') + '</div>';
+}
+
+function barHtml(parts, total, onhoverId) {
+  return '<div class="bar">' + parts.map((p, i) => `<div data-i="${i}" data-t="${esc(p.tip)}" style="flex:${Math.max(p.size, total / 600)} 0 0;background:${p.color}"></div>`).join('') + '</div><div class="tip" id="' + onhoverId + '">Hover a block.</div>';
+}
+
+function wireBar(root, id) {
+  root.querySelectorAll('.bar>div').forEach((d) => {
+    d.onmouseenter = () => {
+      $(id).textContent = d.dataset.t;
+    };
+  });
+}
+
+function setSeed(hex) {
+  S.seed = fromHex(hex);
+}
+
+function randomSeed() {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+
+  return toHex(b);
+}
+
+function unlockStep(n) {
+  for (let i = n; i <= 7; i++) {
+    const el = $('s' + i);
+
+    if (el) {
+      el.classList.add('locked');
+    }
+  }
+
+  if ($('s' + n)) {
+    $('s' + n).classList.remove('locked');
+  }
+}
+
+function resetFrom(n) {
+  for (let i = n; i <= 7; i++) {
+    const el = $('s' + i);
+
+    if (el) {
+      el.classList.add('locked');
+    }
+  }
+
+  const clear = { 2: ['keysOut'], 3: ['lockOut'], 4: ['txOut'], 5: ['slhOut'], 6: ['unlockOut'], 7: ['runOut', 'attackOut'] };
+
+  for (const k of Object.keys(clear)) {
+    if (+k >= n) {
+      clear[k].forEach((id) => {
+        $(id).innerHTML = '';
+      });
+    }
+  }
+}
+
+function reseed() {
+  resetFrom(2);
+  unlockStep(2);
+}
+
+function doKeys() {
+  try {
+    setSeed($('seedHex').value.trim());
+
+    if (S.seed.length !== 32) {
+      throw new Error('seed must be 32 bytes (64 hex characters)');
+    }
+  } catch (e) {
+    $('keysOut').innerHTML = '<div class="res bad">' + esc(e.message) + '</div>';
+
+    return;
+  }
+
+  const idx = parseInt($('index').value, 10) || 0;
+
+  $('keysOut').innerHTML = '<p class="dim">Deriving the SLH-DSA public root (512 leaf keys)…</p>';
+
+  setTimeout(() => {
+    const t = performance.now();
+    S.keys = deriveKeys(S.seed, idx);
+    S.index = idx;
+
+    const k = S.keys;
+
+    $('keysOut').innerHTML = `
+<div class="grid">
+<div class="branch"><h3 style="color:var(--c5)">Branch 1: ECDSA key</h3>
+<div class="mono dim">HMAC-SHA256(seed, "qsv/ecdsa/" + index)</div>
+<label>private key</label><code class="hex">${toHex(k.ecdsaPriv)}</code>
+<label>public key (compressed)</label><code class="hex">${toHex(k.ecdsaPub)}</code>
+<label>HASH160(public key) → goes into the lock</label><code class="hex">${toHex(k.ecdsaHash160)}</code></div>
+<div class="branch"><h3 style="color:var(--c2)">Branch 2: SLH-DSA secrets</h3>
+<div class="mono dim">HMAC-SHA256(seed, "qsv/slh/…" + index), first 16 bytes</div>
+<label>SK.seed (secret)</label><code class="hex">${toHex(k.skSeed)}</code>
+<label>SK.prf (secret)</label><code class="hex">${toHex(k.skPrf)}</code>
+<label>PK.seed (public)</label><code class="hex">${toHex(k.pkSeed)}</code>
+<label>PK.root (public, the root of the top Merkle tree; goes into the lock)</label><code class="hex">${toHex(k.pkRoot)}</code></div>
+</div>
+<p class="dim">The two branches are independent. If ECDSA is broken, the attacker learns branch 1 only. Branch 2 stays hidden behind HMAC-SHA256. The public root took ${Math.round(performance.now() - t)} ms: it hashes all 512 bottom leaves of the top tree.</p>`;
+
+    resetFrom(3);
+    unlockStep(3);
+  }, 30);
+}
+
+function doLock() {
+  const k = S.keys;
+  S.lock = buildHybridLock(k.ecdsaHash160, k.pkSeed, k.pkRoot);
+
+  const total = S.lock.code.length;
+  const parts = S.lock.marks.map((m) => ({ size: m.end - m.start, color: cssVar(m.kind), tip: `${m.label}: ${m.end - m.start} bytes` }));
+  const byKind = {};
+
+  for (const m of S.lock.marks) {
+    byKind[m.kind] = (byKind[m.kind] || 0) + (m.end - m.start);
+  }
+
+  const groups = [
+    ['ECDSA gate', ['gate']],
+    ['Hash message + split digest', ['hmsg', 'parse']],
+    ['FORS (14 trees)', ['fors-setup', 'fors', 'fors-pk']],
+    ['WOTS+ chains', ['ht-chain', 'ht-digits']],
+    ['Merkle climbs + addresses', ['ht-setup', 'ht-auth', 'ht-next']],
+    ['Final root compare', ['final']],
+  ];
+
+  const rows = groups.map(([n, ks]) => {
+    const sz = ks.reduce((a, c) => a + (byKind[c] || 0), 0);
+
+    return `<tr><td>${n}</td><td class="r">${sz.toLocaleString()}</td><td class="r">${((sz / total) * 100).toFixed(1)}%</td></tr>`;
+  }).join('');
+
+  const ops = parseScript(S.lock.code.subarray(0, S.lock.marks[0].end)).slice(0, 12).map((o) => (o.data ? (o.data.length ? 'PUSH ' + toHex(o.data).slice(0, 40) : 'PUSH 0') : OP_NAMES[o.op] || '0x' + o.op.toString(16)));
+
+  $('lockOut').innerHTML = `
+<p><b>${total.toLocaleString()} bytes.</b> Each block below is a section of the locking script, drawn to scale. Hover for details.</p>
+${barHtml(parts, total, 'lockTip')}${legend(KINDS)}
+<table><tr><th>Part</th><th class="r">Bytes</th><th class="r">Share</th></tr>${rows}</table>
+<p>The script starts with this gate (the first bytes):</p>
+<div class="flow">${ops.map((o) => `<span class="mono">${esc(o)}</span>`).join('<em>→</em>')}<em>→ …</em></div>
+<ol class="dim">
+<li><code>DUP HASH160 &lt;h160&gt; EQUALVERIFY</code>: the public key must match the hash. Same as P2PKH.</li>
+<li><code>OVER SHA256 TOALTSTACK</code>: take SHA256 of the ECDSA signature. Park it as the message M.</li>
+<li><code>CHECKSIGVERIFY</code>: the ECDSA signature must be valid for this transaction.</li>
+<li><code>FROMALTSTACK</code> and all the rest: the SLH-DSA verifier. It checks a hash-based signature over M.</li>
+</ol>
+<label>lock script (hex, first 300 bytes)</label><code class="hex">${toHex(S.lock.code.subarray(0, 300))}…</code>`;
+
+  wireBar($('lockOut'), 'lockTip');
+  resetFrom(4);
+  unlockStep(4);
+}
+
+function mkPrevAndSpend(lockScript, destHash) {
+  const prev = { version: 1, inputs: [{ txid: new Uint8Array(32).fill(0xaa), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }], outputs: [{ value: 10000n, script: lockScript }], locktime: 0 };
+  const spend = { version: 1, inputs: [{ txid: txId(prev), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], outputs: [{ value: 9900n, script: buildP2pkhLock(destHash) }], locktime: 0 };
+
+  return { prev, spend };
+}
+
+function doTx() {
+  const k = S.keys;
+
+  S.dest = hash160(sha256(utf8('destination of the demo payment')));
+
+  const { prev, spend } = mkPrevAndSpend(S.lock.code, S.dest);
+
+  S.prevTx = prev;
+  S.tx = spend;
+
+  const digest = sighashForkId(spend, 0, S.lock.code, 10000n, 0x41);
+  const sig = ecSign(digest, k.ecdsaPriv);
+
+  S.sigT = concat(sig.der, Uint8Array.of(0x41));
+  S.M = sha256(S.sigT);
+  S.digest = digest;
+
+  $('txOut').innerHTML = `
+<div class="kv"><b>Spends</b><span class="mono">${toHex(txId(prev).slice().reverse()).slice(0, 24)}…:0 (10,000 sat)</span>
+<b>Pays</b><span class="mono">9,900 sat to a P2PKH address (hash ${toHex(S.dest).slice(0, 16)}…)</span>
+<b>Fee</b><span class="mono">100 sat</span></div>
+<label>sighash (SIGHASH_ALL | FORKID, covers every input and output)</label><code class="hex">${toHex(digest)}</code>
+<label>ECDSA signature over the sighash (DER + hash type 0x41)</label><code class="hex">${toHex(S.sigT)}</code>
+<div class="flow"><span>transaction</span><em>→ sighash →</em><span>ECDSA signature</span><em>→ SHA-256 →</em><span style="border-color:var(--c5)">M = ${toHex(S.M).slice(0, 16)}…</span></div>
+<label>M = SHA256(ECDSA signature)</label><code class="hex">${toHex(S.M)}</code>
+<p class="dim">M is the key idea. It depends on the transaction through the ECDSA signature. The next step signs M with SLH-DSA, so the hash-based signature is tied to this exact transaction.</p>`;
+
+  resetFrom(5);
+  unlockStep(5);
+}
+
+function doSlh() {
+  $('slhOut').innerHTML = '<p class="dim">Signing with SLH-DSA-SHA2-128s. This takes about two seconds…</p>';
+  $('slhBtn').disabled = true;
+
+  setTimeout(() => {
+    const t = performance.now();
+    const key = { skSeed: S.keys.skSeed, skPrf: S.keys.skPrf, pkSeed: S.keys.pkSeed, pkRoot: S.keys.pkRoot };
+    const s = slhSign(key, S.M);
+
+    S.slh = s;
+
+    const n = SLH.n;
+    const parts = [{ size: n, color: 'var(--c1)', tip: 'R: 16 random bytes (derived from SK.prf and M, so the same message gives the same R. No state is stored)' }];
+
+    for (let i = 0; i < SLH.k; i++) {
+      parts.push({ size: n * (SLH.a + 1), color: 'var(--c2)', tip: `FORS tree ${i + 1}: one secret leaf plus a ${SLH.a}-node authentication path` });
+    }
+
+    for (let l = 0; l < SLH.d; l++) {
+      parts.push({ size: n * SLH.len, color: 'var(--c4)', tip: `Layer ${l + 1}: WOTS+ signature (35 chain values)` });
+      parts.push({ size: n * SLH.hp, color: 'var(--c3)', tip: `Layer ${l + 1}: Merkle path (9 nodes)` });
+    }
+
+    $('slhOut').innerHTML = `
+<div class="kv"><b>Signature size</b><span>${s.sig.length.toLocaleString()} bytes</span>
+<b>Tree index</b><span class="mono">${s.idxTree}</span>
+<b>Leaf index</b><span class="mono">${s.idxLeaf}</span>
+<b>SHA-256 calls</b><span>${s.hashes.toLocaleString()}</span>
+<b>Time</b><span>${Math.round(performance.now() - t)} ms</span></div>
+<label>R (randomizer)</label><code class="hex">${toHex(s.r)}</code>
+${barHtml(parts, s.sig.length, 'slhTip')}
+<div class="legend"><span><i style="background:var(--c1)"></i>R</span><span><i style="background:var(--c2)"></i>FORS few-time signature</span><span><i style="background:var(--c4)"></i>WOTS+ one-time signatures</span><span><i style="background:var(--c3)"></i>Merkle paths</span></div>
+<p class="dim"><b>No state.</b> The tree and leaf are picked by hashing M. The wallet stores nothing between signatures. Sign the same M twice and you get the same signature (the demo button below proves it).</p>
+<button class="sec" id="again">Sign M again and compare</button> <span id="againOut" class="mono"></span>`;
+
+    wireBar($('slhOut'), 'slhTip');
+
+    $('again').onclick = () => {
+      const s2 = slhSign(key, S.M);
+
+      $('againOut').textContent = bytesEqual(s2.sig, s.sig) ? 'identical signature: no state used' : 'DIFFERENT (unexpected)';
+    };
+
+    $('slhBtn').disabled = false;
+    resetFrom(6);
+    unlockStep(6);
+  }, 40);
+}
+
+function doUnlock() {
+  S.unlock = buildHybridUnlock(S.slh.sig, S.sigT, S.keys.ecdsaPub);
+
+  const items = [];
+  const sigParts = Math.ceil(S.slh.sig.length / SLH.n) - 1;
+
+  const bar = [
+    { size: S.slh.sig.length + sigParts * 1, color: 'var(--c2)', tip: `SLH-DSA signature, sent as ${sigParts + 1} pushes of 16 bytes (the verifier takes the pieces apart in order). R is pushed last of the signature pieces, then M is not pushed at all: the lock computes it.` },
+    { size: S.sigT.length + 1, color: 'var(--c5)', tip: `ECDSA signature (${S.sigT.length} bytes)` },
+    { size: S.keys.ecdsaPub.length + 1, color: 'var(--c1)', tip: 'ECDSA public key (33 bytes)' },
+  ];
+
+  items.push(bar);
+
+  const txBytes = txSerialize({ ...S.tx, inputs: [{ ...S.tx.inputs[0], script: S.unlock }] });
+
+  $('unlockOut').innerHTML = `
+<div class="kv"><b>Unlocking script</b><span>${S.unlock.length.toLocaleString()} bytes</span>
+<b>Whole transaction</b><span>${txBytes.length.toLocaleString()} bytes (at 1 sat/kB the fee is about ${Math.ceil(txBytes.length / 1000)} sat)</span></div>
+${barHtml(bar, S.unlock.length, 'unTip')}
+<div class="flow"><span>SLH-DSA signature pieces</span><em>then</em><span>ECDSA signature</span><em>then</em><span>public key</span></div>
+<p class="dim">The unlocking script holds only pushes. The lock consumes them in reverse order: public key first, then the ECDSA signature, then the SLH-DSA pieces.</p>
+<label>unlocking script (hex, first 200 bytes)</label><code class="hex">${toHex(S.unlock.subarray(0, 200))}…</code>`;
+
+  wireBar($('unlockOut'), 'unTip');
+  resetFrom(7);
+  unlockStep(7);
+  $('runOut').innerHTML = '';
+  $('attackOut').innerHTML = '';
+}
+
+function resultBox(r, okText, badText) {
+  return r.ok
+    ? `<div class="res ok">${esc(okText)}<small>${r.stats.steps.toLocaleString()} steps, ${r.stats.sha256.toLocaleString()} SHA-256 calls, max stack ${r.stats.maxDepth}</small></div>`
+    : `<div class="res bad">${esc(badText)}<small>engine error: ${esc(r.error)}</small></div>`;
+}
+
+function execute(unlock, lock, tx, marks) {
+  const ctx = { tx, inputIndex: 0, lockScript: lock, prevValue: 10000n };
+
+  return runScripts(unlock, lock, ctx, { marks });
+}
+
+function doRun() {
+  const spend = { ...S.tx, inputs: [{ ...S.tx.inputs[0], script: S.unlock }] };
+  const t = performance.now();
+  const r = execute(S.unlock, S.lock.code, spend, S.lock.marks);
+  const ms = Math.round(performance.now() - t);
+
+  S.run = r;
+
+  const marks = S.lock.marks;
+  const tr = r.trace;
+
+  const maxD = Math.max(...r.depthSeries.map((p) => p[1]), 1);
+  const maxS = r.stats.steps;
+  const pts = r.depthSeries.map((p) => `${(p[0] / maxS) * 1000},${115 - (p[1] / maxD) * 105}`).join(' ');
+
+  $('runOut').innerHTML = `${resultBox(r, 'Script accepted. The spend is valid.', 'Script rejected.')}
+<p class="dim">Interpreter time ${ms} ms in this browser.</p>
+<label>Replay: drag to move through the locking script</label>
+<input type="range" id="scrub" min="0" max="${tr.length - 1}" value="${tr.length - 1}">
+<div class="kv" id="scrubInfo"></div>
+<svg viewBox="0 0 1000 120" preserveAspectRatio="none"><polyline fill="none" stroke="var(--acc)" stroke-width="1.5" points="${pts}"/><line id="cursor" x1="0" x2="0" y1="0" y2="120" stroke="var(--c5)" stroke-width="2"/></svg>
+<div class="dim" style="font-size:12px">Stack depth over the run (peak ${maxD} items).</div>`;
+
+  const upd = () => {
+    const e = tr[+$('scrub').value];
+    const m = marks[e.mark];
+
+    $('scrubInfo').innerHTML = `<b>Section</b><span>${esc(m.label)}</span><b>Script step</b><span>${e.step.toLocaleString()} of ${maxS.toLocaleString()}</span><b>Stack depth</b><span>${e.depth}</span><b>SHA-256 so far</b><span>${e.sha256.toLocaleString()}</span><b>Top item</b><span class="mono">${e.top}</span>`;
+    $('cursor').setAttribute('x1', (e.step / maxS) * 1000);
+    $('cursor').setAttribute('x2', (e.step / maxS) * 1000);
+  };
+
+  $('scrub').oninput = upd;
+  upd();
+  runAttacks(spend);
+}
+
+function runAttacks(honest) {
+  const k = S.keys;
+  const out = [];
+  const lock = S.lock.code;
+
+  const t1 = (() => {
+    const bad = { ...honest, outputs: [{ value: 9900n, script: buildP2pkhLock(hash160(utf8('thief'))) }] };
+    const r = execute(S.unlock, lock, bad, S.lock.marks);
+
+    return `<div class="attack"><h3>1. Change the payee after signing</h3><p class="dim">Keep the unlocking script. Redirect the output to a thief.</p>${resultBox(r, 'Accepted (unexpected)', 'Rejected: the ECDSA signature no longer matches the transaction.')}</div>`;
+  })();
+
+  const t2 = (() => {
+    const bad = Uint8Array.from(S.unlock);
+    bad[400] ^= 1;
+    const r = execute(bad, lock, honest, S.lock.marks);
+
+    return `<div class="attack"><h3>2. Flip one bit in the SLH-DSA signature</h3>${resultBox(r, 'Accepted (unexpected)', 'Rejected: the hash path no longer reaches the public root.')}</div>`;
+  })();
+
+  const t3 = (() => {
+    const thiefTx = { ...honest, outputs: [{ value: 9900n, script: buildP2pkhLock(hash160(utf8('thief'))) }] };
+    const d = sighashForkId(thiefTx, 0, lock, 10000n, 0x41);
+    const sig = concat(ecSign(d, k.ecdsaPriv).der, Uint8Array.of(0x41));
+    const unlock = buildHybridUnlock(S.slh.sig, sig, k.ecdsaPub);
+    const tx2 = { ...thiefTx, inputs: [{ ...thiefTx.inputs[0], script: unlock }] };
+    const r = execute(unlock, lock, tx2, S.lock.marks);
+
+    return `<div class="attack"><h3>3. Quantum attacker who has broken ECDSA and knows the private key</h3>
+<p class="dim">The attacker signs a new transaction paying themselves with a valid ECDSA signature. They have no SK.seed, so they cannot make a new SLH-DSA signature. They reuse the one they saw on the chain.</p>
+${resultBox(r, 'Accepted (unexpected)', 'Rejected: the old SLH-DSA signature was made over a different M.')}</div>`;
+  })();
+
+  const t4 = (() => {
+    const plain = buildP2pkhLock(k.ecdsaHash160);
+    const { spend } = mkPrevAndSpend(plain, hash160(utf8('thief')));
+    const d = sighashForkId(spend, 0, plain, 10000n, 0x41);
+    const sig = concat(ecSign(d, k.ecdsaPriv).der, Uint8Array.of(0x41));
+    const unlock = buildP2pkhUnlock(sig, k.ecdsaPub);
+    const tx2 = { ...spend, inputs: [{ ...spend.inputs[0], script: unlock }] };
+    const r = execute(unlock, plain, tx2, null);
+
+    return `<div class="attack"><h3>4. Same attacker against a plain P2PKH output (control)</h3>
+<p class="dim">Same key, same attack, ordinary lock.</p>${resultBox(r, 'Accepted: the coins are stolen. This is why the hybrid lock exists.', 'Rejected (unexpected)')}</div>`;
+  })();
+
+  $('attackOut').innerHTML = t1 + t2 + t3 + t4;
+}
+
+function boot() {
+  $('seedHex').value = '42'.repeat(32);
+  $('rand').onclick = () => {
+    $('seedHex').value = randomSeed();
+    reseed();
+  };
+  $('keysBtn').onclick = doKeys;
+  $('lockBtn').onclick = doLock;
+  $('txBtn').onclick = doTx;
+  $('slhBtn').onclick = doSlh;
+  $('unlockBtn').onclick = doUnlock;
+  $('runBtn').onclick = doRun;
+  $('seedHex').oninput = reseed;
+  $('index').oninput = reseed;
+  reseed();
+}
+
+boot();
+
+if (location.hash === '#demo') {
+  const steps = [doKeys, doLock, doTx, doSlh, doUnlock, doRun];
+  let i = 0;
+  const next = () => {
+    if (i < steps.length) {
+      steps[i++]();
+      setTimeout(next, 600);
+    }
+  };
+
+  next();
+}
+</script></body></html>

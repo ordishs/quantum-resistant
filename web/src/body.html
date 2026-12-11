@@ -1,0 +1,47 @@
+<main>
+<h1>Quantum-safe hybrid lock for BSV: a working example</h1>
+<p class="sub">Everything on this page runs in your browser: key derivation, the locking script, the signatures, and a script interpreter. Nothing is sent anywhere. No protocol change is needed. The script uses only opcodes that BSV already has.</p>
+<div class="warn"><b>Research demo.</b> This design is unreviewed. Do not put real coins in it. The seed handling here is a demo, not a wallet standard.</div>
+<br>
+
+<section id="s1"><h2><span class="n">1</span>Make a seed</h2>
+<p>One 32-byte master seed makes everything. In a real wallet you would write it down as a 24-word phrase.</p>
+<label>master seed (64 hex characters)</label><input type="text" id="seedHex">
+<label>address index</label><input type="number" id="index" value="0" min="0" style="width:120px">
+<button id="rand" class="sec">Random seed</button>
+</section>
+
+<section id="s2"><h2><span class="n">2</span>Derive two separate keys</h2>
+<p>The seed feeds two independent branches. One is the ECDSA key. The other is the SLH-DSA (FIPS 205) secret set. Keeping them apart means a break of ECDSA reveals nothing about the hash-based secrets.</p>
+<button id="keysBtn">Derive keys</button>
+<div id="keysOut"></div>
+</section>
+
+<section id="s3"><h2><span class="n">3</span>Build the locking script</h2>
+<p>The lock does two checks. First, ECDSA binds the spend to one transaction. Second, SLH-DSA signs a hash of that ECDSA signature. An attacker who breaks ECDSA still cannot make the second signature.</p>
+<button id="lockBtn">Build locking script</button>
+<div id="lockOut"></div>
+</section>
+
+<section id="s4"><h2><span class="n">4</span>Build the spending transaction and sign with ECDSA</h2>
+<button id="txBtn">Create transaction and ECDSA signature</button>
+<div id="txOut"></div>
+</section>
+
+<section id="s5"><h2><span class="n">5</span>Sign M with SLH-DSA</h2>
+<button id="slhBtn">Sign with SLH-DSA</button>
+<div id="slhOut"></div>
+</section>
+
+<section id="s6"><h2><span class="n">6</span>Build the unlocking script</h2>
+<button id="unlockBtn">Build unlocking script</button>
+<div id="unlockOut"></div>
+</section>
+
+<section id="s7"><h2><span class="n">7</span>Run the script, then try to attack it</h2>
+<p>The page runs the unlocking script and the locking script together in a small BSV script interpreter written for this demo. Then it runs four attacks.</p>
+<button id="runBtn">Run it</button>
+<div id="runOut"></div>
+<div id="attackOut"></div>
+</section>
+</main>
