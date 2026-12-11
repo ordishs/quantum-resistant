@@ -57,6 +57,13 @@ var (
 
 const wotsW = 16
 
+func NewParams(name string, hp, d, a, k int) Params {
+	p := Params{Name: name, N: 16, HP: hp, H: hp * d, D: d, A: a, K: k}
+	p.M = p.l1() + p.l2() + p.l3()
+
+	return p
+}
+
 func (p Params) WotsLen() int { return 2*p.N + 3 }
 
 func (p Params) l1() int { return (p.K*p.A + 7) / 8 }
@@ -464,18 +471,27 @@ func (g *gen) parseDigest() {
 	e.split(p.l1())
 	e.nameAt(1, "md")
 	e.nameAt(0, "rest")
-	e.split(p.l2())
-	e.nameAt(1, "tb")
-	e.nameAt(0, "lb")
 
-	e.beToNum(p.l3())
-	e.modConst(pow2(p.H / p.D))
-	e.name("leaf")
+	if p.l2() == 0 {
+		e.name("lb")
+		e.beToNum(p.l3())
+		e.modConst(pow2(p.H / p.D))
+		e.name("leaf")
+		e.pushInt(big.NewInt(0), "tree")
+	} else {
+		e.split(p.l2())
+		e.nameAt(1, "tb")
+		e.nameAt(0, "lb")
 
-	e.roll("tb")
-	e.beToNum(p.l2())
-	e.modConst(pow2(p.H - p.H/p.D))
-	e.name("tree")
+		e.beToNum(p.l3())
+		e.modConst(pow2(p.H / p.D))
+		e.name("leaf")
+
+		e.roll("tb")
+		e.beToNum(p.l2())
+		e.modConst(pow2(p.H - p.H/p.D))
+		e.name("tree")
+	}
 
 	e.roll("md")
 	e.beToNum(p.l1())

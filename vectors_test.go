@@ -114,3 +114,56 @@ func TestWriteVectors(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0o644))
 }
+
+type variantVector struct {
+	HP           int    `json:"hp"`
+	D            int    `json:"d"`
+	A            int    `json:"a"`
+	K            int    `json:"k"`
+	SkSeed       string `json:"skSeed"`
+	SkPrf        string `json:"skPrf"`
+	PkSeed       string `json:"pkSeed"`
+	PkRoot       string `json:"pkRoot"`
+	EcdsaHash160 string `json:"ecdsaHash160"`
+	HybridLock   string `json:"hybridLock"`
+	Message      string `json:"message"`
+	SlhSig       string `json:"slhSig"`
+}
+
+func TestWriteVariantVectors(t *testing.T) {
+	path := os.Getenv("QSV_WRITE_VARIANT_VECTORS")
+	if path == "" {
+		t.Skip("QSV_WRITE_VARIANT_VECTORS not set")
+	}
+
+	seed := bytes.Repeat([]byte{0x42}, 32)
+	base, err := DeriveKeys(SHA2_128s, seed, 0)
+	require.NoError(t, err)
+
+	msg := bytes.Repeat([]byte{0x5a}, 32)
+	out := map[string]variantVector{}
+
+	for id, p := range map[string]Params{
+		"d2": NewParams("v-d2", 8, 2, 12, 14),
+		"d1": NewParams("v-d1", 12, 1, 11, 14),
+	} {
+		skSeed := labelMAC(seed, "slh/skseed", 0, 0)[:p.N]
+		skPrf := labelMAC(seed, "slh/skprf", 0, 0)[:p.N]
+		pkSeed := labelMAC(seed, "slh/pkseed", 0, 0)[:p.N]
+		key := NewSlhKey(p, skSeed, skPrf, pkSeed)
+
+		out[id] = variantVector{
+			HP: p.HP, D: p.D, A: p.A, K: p.K,
+			SkSeed: hex.EncodeToString(skSeed), SkPrf: hex.EncodeToString(skPrf),
+			PkSeed: hex.EncodeToString(pkSeed), PkRoot: hex.EncodeToString(key.PkRoot),
+			EcdsaHash160: hex.EncodeToString(base.EcdsaHash160),
+			HybridLock:   hex.EncodeToString(HybridLock(p, base.EcdsaHash160, pkSeed, key.PkRoot)),
+			Message:      hex.EncodeToString(msg),
+			SlhSig:       hex.EncodeToString(key.Sign(msg)),
+		}
+	}
+
+	raw, err := json.Marshal(out)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, raw, 0o644))
+}

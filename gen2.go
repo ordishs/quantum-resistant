@@ -220,11 +220,10 @@ func (g *gen) chainBlocks() {
 	p := g.p
 
 	for s := 0; s < wotsW-1; s++ {
-		e.emit(opDup)
+		e.emit(opOver)
 		e.rawNum(s)
 		e.emit(opLTE)
 		e.emit(opIf)
-		e.emit(opSwap)
 		e.rawNum(2)
 		e.emit(opPick)
 
@@ -248,7 +247,6 @@ func (g *gen) chainBlocks() {
 		e.rawNum(p.N)
 		e.emit(opSplit)
 		e.emit(opDrop)
-		e.emit(opSwap)
 		e.emit(opEndif)
 	}
 }
@@ -274,12 +272,12 @@ func (g *gen) layer(l int) {
 		e.cat()
 		e.name("Pc")
 
-		e.roll(fmt.Sprintf("w%d_%d", l, c))
 		e.roll(dg(c))
+		e.roll(fmt.Sprintf("w%d_%d", l, c))
 
 		g.chainBlocks()
 
-		e.drop()
+		e.nip()
 		e.nip()
 
 		if c == 0 {

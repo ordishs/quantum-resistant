@@ -80,5 +80,67 @@ tampered[tampered.length - 100] ^= 1;
 r = m.runScripts(tampered, lockBytes, ctx, {});
 check('bit-flipped unlock rejected', !r.ok, r.error);
 
+
+function runVariants() {
+  const VV = require('./vectors_variants.json');
+  const seed = fromHex(V.seed);
+
+  for (const id of ['d2', 'd1']) {
+    const v = VV[id];
+    const S = m.setParams(id);
+
+    check(id + ' parameters', S.hp === v.hp && S.d === v.d && S.a === v.a && S.k === v.k);
+
+    const kk = m.deriveKeys(seed, 0);
+
+    check(id + ' skSeed', eqHex(kk.skSeed, v.skSeed));
+    check(id + ' pkRoot equals Go', eqHex(kk.pkRoot, v.pkRoot));
+    check(id + ' ecdsa hash160', eqHex(kk.ecdsaHash160, v.ecdsaHash160));
+
+    const lockV = m.buildHybridLock(kk.ecdsaHash160, kk.pkSeed, kk.pkRoot);
+
+    check(id + ' hybrid lock equals Go (' + lockV.code.length + ' bytes)', eqHex(lockV.code, v.hybridLock));
+
+    const key = { skSeed: kk.skSeed, skPrf: kk.skPrf, pkSeed: kk.pkSeed, pkRoot: kk.pkRoot };
+    const sg = m.slhSign(key, fromHex(v.message));
+
+    check(id + ' slh signature equals Go (' + sg.sig.length + ' bytes)', eqHex(sg.sig, v.slhSig));
+    check(id + ' signature size formula', sg.sig.length === S.sigSize);
+
+    const prev = { version: 1, inputs: [{ txid: new Uint8Array(32).fill(0xaa), vout: 0, script: Uint8Array.of(0x51), sequence: 0xffffffff }], outputs: [{ value: 10000n, script: lockV.code }], locktime: 0 };
+    const spend = { version: 1, inputs: [{ txid: m.txId(prev), vout: 0, script: new Uint8Array(0), sequence: 0xffffffff }], outputs: [{ value: 9900n, script: m.buildP2pkhLock(new Uint8Array(20).fill(7)) }], locktime: 0 };
+    const dg = m.sighashForkId(spend, 0, lockV.code, 10000n, 0x41);
+    const es = m.concat(m.ecSign(dg, kk.ecdsaPriv).der, Uint8Array.of(0x41));
+    const M = m.sha256(es);
+    const sig2 = m.slhSign(key, M);
+    const unlock = m.buildHybridUnlock(sig2.sig, es, kk.ecdsaPub);
+    const cx = { tx: spend, inputIndex: 0, lockScript: lockV.code, prevValue: 10000n };
+
+    let r = m.runScripts(unlock, lockV.code, cx, {});
+    check(id + ' full hybrid spend accepted', r.ok, r.error);
+
+    const stolen = { ...spend, outputs: [{ value: 9900n, script: m.buildP2pkhLock(new Uint8Array(20).fill(9)) }] };
+    const cxs = { tx: stolen, inputIndex: 0, lockScript: lockV.code, prevValue: 10000n };
+
+    r = m.runScripts(unlock, lockV.code, cxs, {});
+    check(id + ' tampered payee rejected', !r.ok, r.error);
+
+    const bad = Uint8Array.from(unlock);
+    bad[400] ^= 1;
+    r = m.runScripts(bad, lockV.code, cx, {});
+    check(id + ' bit flip rejected', !r.ok, r.error);
+
+    const d2 = m.sighashForkId(stolen, 0, lockV.code, 10000n, 0x41);
+    const es2 = m.concat(m.ecSign(d2, kk.ecdsaPriv).der, Uint8Array.of(0x41));
+    const reuse = m.buildHybridUnlock(sig2.sig, es2, kk.ecdsaPub);
+
+    r = m.runScripts(reuse, lockV.code, cxs, {});
+    check(id + ' attacker with ECDSA key and old SLH signature rejected', !r.ok, r.error);
+  }
+
+  m.setParams('std');
+}
+
+runVariants();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

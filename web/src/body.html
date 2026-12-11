@@ -34,11 +34,24 @@
 <h3>What it costs</h3>
 <table>
 <tr><th>Item</th><th class="r">Size</th><th>Meaning</th></tr>
-<tr><td>The lock (in the coin)</td><td class="r">about 85 KB</td><td>Much bigger than a normal lock, which is about 25 bytes.</td></tr>
-<tr><td>The spend (the key to open it)</td><td class="r">about 8.5 KB</td><td>Most of this is the second signature.</td></tr>
+<tr><td>The lock (in the coin)</td><td class="r">78 KB standard, 19 KB smallest</td><td>Much bigger than a normal lock, which is about 25 bytes. See "Making it smaller" below.</td></tr>
+<tr><td>The spend (the key to open it)</td><td class="r">8.5 KB standard, 3.9 KB smallest</td><td>Most of this is the second signature.</td></tr>
 <tr><td>Time to check</td><td class="r">about 20 ms</td><td>Measured in our own test engine. Not yet measured in Teranode.</td></tr>
 </table>
 <p>At a fee of 1 satoshi per 1,000 bytes, one spend costs about 9 satoshis. The big lock is the main cost for the network, because every node must store it while the coin is unspent.</p>
+
+<h3>Making it smaller</h3>
+<p>The lock must check the second signature on its own. Checking a hash-based signature means repeating a very large number of small hash steps. Script has no loops, so every step is written out in full. Most of the 78 KB is these written-out steps.</p>
+<p>The standard version of this signature is built so that one key can sign billions of times. To allow that, it stacks seven layers of proof. A coin is different. Its lock is used once, then the coin is gone. So we can use fewer layers. Each layer we remove takes about 9 KB off the lock.</p>
+<div id="sizeTable"></div>
+<p>All three sets work in the example below. Choose one in step 1 and run the whole example. The sizes in the table are produced by the same code that builds the example.</p>
+<p><b>What we give up</b></p>
+<ul>
+<li>The two smaller sets are <b>not NIST standard sets</b>. They use the same method with different numbers. Experts must review them before anyone trusts them.</li>
+<li>A key must sign very few messages. Our working assumption is a few hundred at most, and we use one. This is our own estimate. Use each address once.</li>
+<li>A taller tree makes the wallet slower when it creates an address. The one-layer set takes about two seconds in this page.</li>
+<li>The sizes come from our own script engine. We have not run them on Teranode's engine.</li>
+</ul>
 
 <h3>What about coins that exist now?</h3>
 <p>Move them. The owner makes one normal payment from the old lock to the new lock. After that the coins sit behind both signatures. Anyone can do this. It needs no permission.</p>
@@ -48,14 +61,14 @@
 <ul>
 <li>It has <b>not been reviewed</b> by outside experts. The design is new. Review is the next step.</li>
 <li>We tested it with our own script engine and the Go library. We have <b>not</b> run it on Teranode's engine.</li>
-<li>The lock is bigger than the 10 to 20 KB we hoped for. We have not measured the effect on the size of the unspent coin set.</li>
+<li>With the standard set the lock is bigger than the 10 to 20 KB we hoped for. The smallest set reaches 19 KB, but it is not a NIST standard set. We have not measured the effect on the size of the unspent coin set.</li>
 <li>If the hash function itself were broken, signature 2 would fall. We think this is very unlikely. It would also damage most of Bitcoin.</li>
 <li>The seed method on this page is a demo. No wallet standard for it exists yet.</li>
 </ul>
 
 <h3>Questions for discussion</h3>
 <ol>
-<li>Is an 85 KB lock acceptable per coin? Should we look for a smaller lock, even if it is less simple?</li>
+<li>Is a 78 KB lock acceptable per coin? Or should we use a smaller set (19 KB), accept that it is not the NIST standard set, and pay for extra expert review?</li>
 <li>Should every wallet use this lock, or only large holders?</li>
 <li>Who should review it, and how soon?</li>
 <li>Should we keep the first signature, or find another way to tie the spend to the payment?</li>
@@ -70,6 +83,9 @@
 <label>master seed (64 hex characters)</label><input type="text" id="seedHex">
 <label>address index</label><input type="number" id="index" value="0" min="0" style="width:120px">
 <button id="rand" class="sec">Random seed</button>
+<label>signature set (the hash-based part; see "Making it smaller" above)</label>
+<select id="preset"></select>
+<p class="dim" id="presetNote"></p>
 </section>
 
 <section id="s2"><h2><span class="n">2</span>Derive two separate keys</h2>

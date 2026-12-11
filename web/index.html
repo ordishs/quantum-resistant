@@ -57,6 +57,7 @@ input[type=range]{width:100%}
 @media(max-width:800px){.cards{grid-template-columns:1fr}}
 .card{border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#12181f}
 .card p{margin:4px 0}
+select{background:#0b1015;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:13px ui-monospace,Menlo,monospace;max-width:100%}
 </style></head>
 <body><main>
 <h1>Quantum-safe hybrid lock for BSV: a working example</h1>
@@ -94,11 +95,24 @@ input[type=range]{width:100%}
 <h3>What it costs</h3>
 <table>
 <tr><th>Item</th><th class="r">Size</th><th>Meaning</th></tr>
-<tr><td>The lock (in the coin)</td><td class="r">about 85 KB</td><td>Much bigger than a normal lock, which is about 25 bytes.</td></tr>
-<tr><td>The spend (the key to open it)</td><td class="r">about 8.5 KB</td><td>Most of this is the second signature.</td></tr>
+<tr><td>The lock (in the coin)</td><td class="r">78 KB standard, 19 KB smallest</td><td>Much bigger than a normal lock, which is about 25 bytes. See "Making it smaller" below.</td></tr>
+<tr><td>The spend (the key to open it)</td><td class="r">8.5 KB standard, 3.9 KB smallest</td><td>Most of this is the second signature.</td></tr>
 <tr><td>Time to check</td><td class="r">about 20 ms</td><td>Measured in our own test engine. Not yet measured in Teranode.</td></tr>
 </table>
 <p>At a fee of 1 satoshi per 1,000 bytes, one spend costs about 9 satoshis. The big lock is the main cost for the network, because every node must store it while the coin is unspent.</p>
+
+<h3>Making it smaller</h3>
+<p>The lock must check the second signature on its own. Checking a hash-based signature means repeating a very large number of small hash steps. Script has no loops, so every step is written out in full. Most of the 78 KB is these written-out steps.</p>
+<p>The standard version of this signature is built so that one key can sign billions of times. To allow that, it stacks seven layers of proof. A coin is different. Its lock is used once, then the coin is gone. So we can use fewer layers. Each layer we remove takes about 9 KB off the lock.</p>
+<div id="sizeTable"></div>
+<p>All three sets work in the example below. Choose one in step 1 and run the whole example. The sizes in the table are produced by the same code that builds the example.</p>
+<p><b>What we give up</b></p>
+<ul>
+<li>The two smaller sets are <b>not NIST standard sets</b>. They use the same method with different numbers. Experts must review them before anyone trusts them.</li>
+<li>A key must sign very few messages. Our working assumption is a few hundred at most, and we use one. This is our own estimate. Use each address once.</li>
+<li>A taller tree makes the wallet slower when it creates an address. The one-layer set takes about two seconds in this page.</li>
+<li>The sizes come from our own script engine. We have not run them on Teranode's engine.</li>
+</ul>
 
 <h3>What about coins that exist now?</h3>
 <p>Move them. The owner makes one normal payment from the old lock to the new lock. After that the coins sit behind both signatures. Anyone can do this. It needs no permission.</p>
@@ -108,14 +122,14 @@ input[type=range]{width:100%}
 <ul>
 <li>It has <b>not been reviewed</b> by outside experts. The design is new. Review is the next step.</li>
 <li>We tested it with our own script engine and the Go library. We have <b>not</b> run it on Teranode's engine.</li>
-<li>The lock is bigger than the 10 to 20 KB we hoped for. We have not measured the effect on the size of the unspent coin set.</li>
+<li>With the standard set the lock is bigger than the 10 to 20 KB we hoped for. The smallest set reaches 19 KB, but it is not a NIST standard set. We have not measured the effect on the size of the unspent coin set.</li>
 <li>If the hash function itself were broken, signature 2 would fall. We think this is very unlikely. It would also damage most of Bitcoin.</li>
 <li>The seed method on this page is a demo. No wallet standard for it exists yet.</li>
 </ul>
 
 <h3>Questions for discussion</h3>
 <ol>
-<li>Is an 85 KB lock acceptable per coin? Should we look for a smaller lock, even if it is less simple?</li>
+<li>Is a 78 KB lock acceptable per coin? Or should we use a smaller set (19 KB), accept that it is not the NIST standard set, and pay for extra expert review?</li>
 <li>Should every wallet use this lock, or only large holders?</li>
 <li>Who should review it, and how soon?</li>
 <li>Should we keep the first signature, or find another way to tie the spend to the payment?</li>
@@ -130,6 +144,9 @@ input[type=range]{width:100%}
 <label>master seed (64 hex characters)</label><input type="text" id="seedHex">
 <label>address index</label><input type="number" id="index" value="0" min="0" style="width:120px">
 <button id="rand" class="sec">Random seed</button>
+<label>signature set (the hash-based part; see "Making it smaller" above)</label>
+<select id="preset"></select>
+<p class="dim" id="presetNote"></p>
 </section>
 
 <section id="s2"><h2><span class="n">2</span>Derive two separate keys</h2>
@@ -829,22 +846,51 @@ function ecVerify(hash32, derSig, pubKeyBytes) {
   return pt !== null && pt.x % SECP_N === r;
 }
 
-const SLH = Object.freeze({
-  name: 'SLH-DSA-SHA2-128s',
-  n: 16,
-  hp: 9,
-  h: 63,
-  d: 7,
-  a: 12,
-  k: 14,
-  w: 16,
-  len: 35,
-  m: 30,
-  l1: 21,
-  l2: 7,
-  l3: 2,
-  sigSize: 7856,
-});
+const PRESETS = {
+  std: { id: 'std', title: 'Standard (FIPS 205, SLH-DSA-SHA2-128s)', hp: 9, d: 7, a: 12, k: 14 },
+  d2: { id: 'd2', title: 'Smaller: 2 layers of 8', hp: 8, d: 2, a: 12, k: 14 },
+  d1: { id: 'd1', title: 'Smallest: 1 layer of 12, smaller FORS', hp: 12, d: 1, a: 11, k: 14 },
+};
+
+function makeParams(pr) {
+  const n = 16;
+  const len = 2 * n + 3;
+  const h = pr.hp * pr.d;
+  const l1 = Math.ceil((pr.k * pr.a) / 8);
+  const l2 = Math.ceil((h - pr.hp) / 8);
+  const l3 = Math.ceil(pr.hp / 8);
+
+  return Object.freeze({
+    id: pr.id,
+    title: pr.title,
+    name: pr.id === 'std' ? 'SLH-DSA-SHA2-128s' : 'SPHINCS+-style SHA2, n=16, ' + pr.d + ' x ' + pr.hp,
+    n,
+    hp: pr.hp,
+    h,
+    d: pr.d,
+    a: pr.a,
+    k: pr.k,
+    w: 16,
+    len,
+    m: l1 + l2 + l3,
+    l1,
+    l2,
+    l3,
+    sigSize: n * (1 + pr.k * (pr.a + 1) + pr.d * (len + pr.hp)),
+  });
+}
+
+let SLH = makeParams(PRESETS.std);
+
+function setParams(id) {
+  SLH = makeParams(PRESETS[id]);
+
+  if (SLH.m > 32) {
+    throw new Error('digest longer than one SHA-256 block is not supported');
+  }
+
+  return SLH;
+}
 
 const T_WOTS_HASH = 0;
 const T_WOTS_PK = 1;
@@ -1660,18 +1706,27 @@ class LockGen {
     e.split(SLH.l1);
     e.nameAt(1, 'md');
     e.nameAt(0, 'rest');
-    e.split(SLH.l2);
-    e.nameAt(1, 'tb');
-    e.nameAt(0, 'lb');
 
-    e.beToNum(SLH.l3);
-    e.modConst(pow2(SLH.hp));
-    e.name('leaf');
+    if (SLH.l2 === 0) {
+      e.name('lb');
+      e.beToNum(SLH.l3);
+      e.modConst(pow2(SLH.hp));
+      e.name('leaf');
+      e.pushInt(0, 'tree');
+    } else {
+      e.split(SLH.l2);
+      e.nameAt(1, 'tb');
+      e.nameAt(0, 'lb');
 
-    e.roll('tb');
-    e.beToNum(SLH.l2);
-    e.modConst(pow2(SLH.h - SLH.hp));
-    e.name('tree');
+      e.beToNum(SLH.l3);
+      e.modConst(pow2(SLH.hp));
+      e.name('leaf');
+
+      e.roll('tb');
+      e.beToNum(SLH.l2);
+      e.modConst(pow2(SLH.h - SLH.hp));
+      e.name('tree');
+    }
 
     e.roll('md');
     e.beToNum(SLH.l1);
@@ -1878,11 +1933,10 @@ class LockGen {
     const e = this.e;
 
     for (let s = 0; s < SLH.w - 1; s++) {
-      e.emit(OP.DUP);
+      e.emit(OP.OVER);
       e.rawNum(s);
       e.emit(OP.LTE);
       e.emit(OP.IF);
-      e.emit(OP.SWAP);
       e.rawNum(2);
       e.emit(OP.PICK);
 
@@ -1899,7 +1953,6 @@ class LockGen {
       e.rawNum(SLH.n);
       e.emit(OP.SPLIT);
       e.emit(OP.DROP);
-      e.emit(OP.SWAP);
       e.emit(OP.ENDIF);
     }
   }
@@ -1926,12 +1979,12 @@ class LockGen {
       e.cat();
       e.name('Pc');
 
-      e.roll('w' + l + '_' + c);
       e.roll('dg' + c);
+      e.roll('w' + l + '_' + c);
 
       this.chainBlocks();
 
-      e.drop();
+      e.nip();
       e.nip();
 
       if (c === 0) {
@@ -2687,11 +2740,11 @@ const short = (b, n) => {
 };
 const COLORS = { gate: '--c5', hmsg: '--c1', parse: '--c1', 'fors-setup': '--c2', fors: '--c2', 'fors-pk': '--c2', 'ht-setup': '--c3', 'ht-digits': '--c4', 'ht-chain': '--c4', 'ht-auth': '--c3', 'ht-next': '--c3', final: '--c6' };
 const cssVar = (k) => 'var(' + (COLORS[k] || '--c7') + ')';
-const KINDS = [
+const kinds = () => [
   ['gate', 'ECDSA gate (checks the key and the transaction)'],
   ['hmsg', 'SLH-DSA: hash the message M'],
-  ['fors', 'SLH-DSA: FORS (14 trees)'],
-  ['ht-chain', 'SLH-DSA: WOTS+ hash chains (7 layers x 35)'],
+  ['fors', 'SLH-DSA: FORS (' + SLH.k + ' trees)'],
+  ['ht-chain', 'SLH-DSA: WOTS+ hash chains (' + SLH.d + (SLH.d === 1 ? ' layer' : ' layers') + ' x ' + SLH.len + ')'],
   ['ht-auth', 'SLH-DSA: Merkle climb'],
   ['final', 'Compare with public root'],
 ];
@@ -2779,7 +2832,7 @@ function doKeys() {
 
   const idx = parseInt($('index').value, 10) || 0;
 
-  $('keysOut').innerHTML = '<p class="dim">Deriving the SLH-DSA public root (512 leaf keys)…</p>';
+  $('keysOut').innerHTML = `<p class="dim">Deriving the SLH-DSA public root (${2 ** SLH.hp} leaf keys)…</p>`;
 
   setTimeout(() => {
     const t = performance.now();
@@ -2802,7 +2855,7 @@ function doKeys() {
 <label>PK.seed (public)</label><code class="hex">${toHex(k.pkSeed)}</code>
 <label>PK.root (public, the root of the top Merkle tree; goes into the lock)</label><code class="hex">${toHex(k.pkRoot)}</code></div>
 </div>
-<p class="dim">The two branches are independent. If ECDSA is broken, the attacker learns branch 1 only. Branch 2 stays hidden behind HMAC-SHA256. The public root took ${Math.round(performance.now() - t)} ms: it hashes all 512 bottom leaves of the top tree.</p>`;
+<p class="dim">The two branches are independent. If ECDSA is broken, the attacker learns branch 1 only. Branch 2 stays hidden behind HMAC-SHA256. The public root took ${Math.round(performance.now() - t)} ms: it hashes all ${2 ** SLH.hp} bottom leaves of the top tree.</p>`;
 
     resetFrom(3);
     unlockStep(3);
@@ -2824,7 +2877,7 @@ function doLock() {
   const groups = [
     ['ECDSA gate', ['gate']],
     ['Hash message + split digest', ['hmsg', 'parse']],
-    ['FORS (14 trees)', ['fors-setup', 'fors', 'fors-pk']],
+    ['FORS (' + SLH.k + ' trees)', ['fors-setup', 'fors', 'fors-pk']],
     ['WOTS+ chains', ['ht-chain', 'ht-digits']],
     ['Merkle climbs + addresses', ['ht-setup', 'ht-auth', 'ht-next']],
     ['Final root compare', ['final']],
@@ -2840,7 +2893,7 @@ function doLock() {
 
   $('lockOut').innerHTML = `
 <p><b>${total.toLocaleString()} bytes.</b> Each block below is a section of the locking script, drawn to scale. Hover for details.</p>
-${barHtml(parts, total, 'lockTip')}${legend(KINDS)}
+${barHtml(parts, total, 'lockTip')}${legend(kinds())}
 <table><tr><th>Part</th><th class="r">Bytes</th><th class="r">Share</th></tr>${rows}</table>
 <p>The script starts with this gate (the first bytes):</p>
 <div class="flow">${ops.map((o) => `<span class="mono">${esc(o)}</span>`).join('<em>→</em>')}<em>→ …</em></div>
@@ -2896,7 +2949,7 @@ function doTx() {
 }
 
 function doSlh() {
-  $('slhOut').innerHTML = '<p class="dim">Signing with SLH-DSA-SHA2-128s. This takes about two seconds…</p>';
+  $('slhOut').innerHTML = `<p class="dim">Signing with ${esc(SLH.name)}. This can take a few seconds…</p>`;
   $('slhBtn').disabled = true;
 
   setTimeout(() => {
@@ -2914,8 +2967,8 @@ function doSlh() {
     }
 
     for (let l = 0; l < SLH.d; l++) {
-      parts.push({ size: n * SLH.len, color: 'var(--c4)', tip: `Layer ${l + 1}: WOTS+ signature (35 chain values)` });
-      parts.push({ size: n * SLH.hp, color: 'var(--c3)', tip: `Layer ${l + 1}: Merkle path (9 nodes)` });
+      parts.push({ size: n * SLH.len, color: 'var(--c4)', tip: `Layer ${l + 1}: WOTS+ signature (${SLH.len} chain values)` });
+      parts.push({ size: n * SLH.hp, color: 'var(--c3)', tip: `Layer ${l + 1}: Merkle path (${SLH.hp} nodes)` });
     }
 
     $('slhOut').innerHTML = `
@@ -3073,7 +3126,56 @@ ${resultBox(r, 'Accepted (unexpected)', 'Rejected: the old SLH-DSA signature was
   $('attackOut').innerHTML = t1 + t2 + t3 + t4;
 }
 
+function sizeRow(id) {
+  const keep = SLH.id;
+  const sp = setParams(id);
+  const lock = buildHybridLock(new Uint8Array(20), new Uint8Array(sp.n), new Uint8Array(sp.n)).code;
+  const unlock = buildHybridUnlock(new Uint8Array(sp.sigSize), new Uint8Array(72), new Uint8Array(33));
+  const tx = txSerialize({ version: 1, inputs: [{ txid: new Uint8Array(32), vout: 0, script: unlock, sequence: 0 }], outputs: [{ value: 1n, script: buildP2pkhLock(new Uint8Array(20)) }], locktime: 0 });
+
+  setParams(keep);
+
+  return { sp, lock: lock.length, unlock: unlock.length, tx: tx.length };
+}
+
+function renderSizeTable() {
+  const rows = Object.keys(PRESETS).map((id) => {
+    const r = sizeRow(id);
+    const sigs = id === 'std' ? 'about 18 quintillion' : 'a few hundred (we use one)';
+
+    return `<tr><td>${esc(r.sp.title)}</td><td class="r">${r.lock.toLocaleString()}</td><td class="r">${r.tx.toLocaleString()}</td><td class="r">${r.sp.d}</td><td class="r">${(2 ** r.sp.hp).toLocaleString()}</td><td>${sigs}</td></tr>`;
+  }).join('');
+
+  $('sizeTable').innerHTML = '<table><tr><th>Signature set</th><th class="r">Lock (bytes)</th><th class="r">Whole spend (bytes)</th><th class="r">Layers</th><th class="r">Keys in the top tree</th><th>Signatures one key is built for</th></tr>' + rows + '</table>';
+}
+
+function describePreset() {
+  const sp = SLH;
+  const note = sp.id === 'std'
+    ? 'This is the exact NIST standard set. One key can sign a huge number of messages.'
+    : 'This is not a NIST standard set. It uses the same method with fewer layers. It is built for keys that sign a few times, not billions of times. It needs expert review.';
+
+  $('presetNote').textContent = note + ' Signature ' + sp.sigSize.toLocaleString() + ' bytes.';
+}
+
 function boot() {
+  const sel = $('preset');
+
+  Object.keys(PRESETS).forEach((id) => {
+    const o = document.createElement('option');
+    o.value = id;
+    o.textContent = PRESETS[id].title;
+    sel.appendChild(o);
+  });
+
+  sel.onchange = () => {
+    setParams(sel.value);
+    describePreset();
+    reseed();
+  };
+
+  renderSizeTable();
+  describePreset();
   $('seedHex').value = '42'.repeat(32);
   $('rand').onclick = () => {
     $('seedHex').value = randomSeed();
@@ -3092,7 +3194,14 @@ function boot() {
 
 boot();
 
-if (location.hash === '#demo') {
+if (location.hash.startsWith('#demo')) {
+  const want = location.hash.split('=')[1];
+
+  if (want && PRESETS[want]) {
+    $('preset').value = want;
+    $('preset').onchange();
+  }
+
   const steps = [doKeys, doLock, doTx, doSlh, doUnlock, doRun];
   let i = 0;
   const next = () => {

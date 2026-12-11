@@ -54,3 +54,4 @@ input[type=range]{width:100%}
 @media(max-width:800px){.cards{grid-template-columns:1fr}}
 .card{border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#12181f}
 .card p{margin:4px 0}
+select{background:#0b1015;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:13px ui-monospace,Menlo,monospace;max-width:100%}

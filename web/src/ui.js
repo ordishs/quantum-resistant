@@ -7,11 +7,11 @@ const short = (b, n) => {
 };
 const COLORS = { gate: '--c5', hmsg: '--c1', parse: '--c1', 'fors-setup': '--c2', fors: '--c2', 'fors-pk': '--c2', 'ht-setup': '--c3', 'ht-digits': '--c4', 'ht-chain': '--c4', 'ht-auth': '--c3', 'ht-next': '--c3', final: '--c6' };
 const cssVar = (k) => 'var(' + (COLORS[k] || '--c7') + ')';
-const KINDS = [
+const kinds = () => [
   ['gate', 'ECDSA gate (checks the key and the transaction)'],
   ['hmsg', 'SLH-DSA: hash the message M'],
-  ['fors', 'SLH-DSA: FORS (14 trees)'],
-  ['ht-chain', 'SLH-DSA: WOTS+ hash chains (7 layers x 35)'],
+  ['fors', 'SLH-DSA: FORS (' + SLH.k + ' trees)'],
+  ['ht-chain', 'SLH-DSA: WOTS+ hash chains (' + SLH.d + (SLH.d === 1 ? ' layer' : ' layers') + ' x ' + SLH.len + ')'],
   ['ht-auth', 'SLH-DSA: Merkle climb'],
   ['final', 'Compare with public root'],
 ];
@@ -99,7 +99,7 @@ function doKeys() {
 
   const idx = parseInt($('index').value, 10) || 0;
 
-  $('keysOut').innerHTML = '<p class="dim">Deriving the SLH-DSA public root (512 leaf keys)…</p>';
+  $('keysOut').innerHTML = `<p class="dim">Deriving the SLH-DSA public root (${2 ** SLH.hp} leaf keys)…</p>`;
 
   setTimeout(() => {
     const t = performance.now();
@@ -122,7 +122,7 @@ function doKeys() {
 <label>PK.seed (public)</label><code class="hex">${toHex(k.pkSeed)}</code>
 <label>PK.root (public, the root of the top Merkle tree; goes into the lock)</label><code class="hex">${toHex(k.pkRoot)}</code></div>
 </div>
-<p class="dim">The two branches are independent. If ECDSA is broken, the attacker learns branch 1 only. Branch 2 stays hidden behind HMAC-SHA256. The public root took ${Math.round(performance.now() - t)} ms: it hashes all 512 bottom leaves of the top tree.</p>`;
+<p class="dim">The two branches are independent. If ECDSA is broken, the attacker learns branch 1 only. Branch 2 stays hidden behind HMAC-SHA256. The public root took ${Math.round(performance.now() - t)} ms: it hashes all ${2 ** SLH.hp} bottom leaves of the top tree.</p>`;
 
     resetFrom(3);
     unlockStep(3);
@@ -144,7 +144,7 @@ function doLock() {
   const groups = [
     ['ECDSA gate', ['gate']],
     ['Hash message + split digest', ['hmsg', 'parse']],
-    ['FORS (14 trees)', ['fors-setup', 'fors', 'fors-pk']],
+    ['FORS (' + SLH.k + ' trees)', ['fors-setup', 'fors', 'fors-pk']],
     ['WOTS+ chains', ['ht-chain', 'ht-digits']],
     ['Merkle climbs + addresses', ['ht-setup', 'ht-auth', 'ht-next']],
     ['Final root compare', ['final']],
@@ -160,7 +160,7 @@ function doLock() {
 
   $('lockOut').innerHTML = `
 <p><b>${total.toLocaleString()} bytes.</b> Each block below is a section of the locking script, drawn to scale. Hover for details.</p>
-${barHtml(parts, total, 'lockTip')}${legend(KINDS)}
+${barHtml(parts, total, 'lockTip')}${legend(kinds())}
 <table><tr><th>Part</th><th class="r">Bytes</th><th class="r">Share</th></tr>${rows}</table>
 <p>The script starts with this gate (the first bytes):</p>
 <div class="flow">${ops.map((o) => `<span class="mono">${esc(o)}</span>`).join('<em>→</em>')}<em>→ …</em></div>
@@ -216,7 +216,7 @@ function doTx() {
 }
 
 function doSlh() {
-  $('slhOut').innerHTML = '<p class="dim">Signing with SLH-DSA-SHA2-128s. This takes about two seconds…</p>';
+  $('slhOut').innerHTML = `<p class="dim">Signing with ${esc(SLH.name)}. This can take a few seconds…</p>`;
   $('slhBtn').disabled = true;
 
   setTimeout(() => {
@@ -234,8 +234,8 @@ function doSlh() {
     }
 
     for (let l = 0; l < SLH.d; l++) {
-      parts.push({ size: n * SLH.len, color: 'var(--c4)', tip: `Layer ${l + 1}: WOTS+ signature (35 chain values)` });
-      parts.push({ size: n * SLH.hp, color: 'var(--c3)', tip: `Layer ${l + 1}: Merkle path (9 nodes)` });
+      parts.push({ size: n * SLH.len, color: 'var(--c4)', tip: `Layer ${l + 1}: WOTS+ signature (${SLH.len} chain values)` });
+      parts.push({ size: n * SLH.hp, color: 'var(--c3)', tip: `Layer ${l + 1}: Merkle path (${SLH.hp} nodes)` });
     }
 
     $('slhOut').innerHTML = `
@@ -393,7 +393,56 @@ ${resultBox(r, 'Accepted (unexpected)', 'Rejected: the old SLH-DSA signature was
   $('attackOut').innerHTML = t1 + t2 + t3 + t4;
 }
 
+function sizeRow(id) {
+  const keep = SLH.id;
+  const sp = setParams(id);
+  const lock = buildHybridLock(new Uint8Array(20), new Uint8Array(sp.n), new Uint8Array(sp.n)).code;
+  const unlock = buildHybridUnlock(new Uint8Array(sp.sigSize), new Uint8Array(72), new Uint8Array(33));
+  const tx = txSerialize({ version: 1, inputs: [{ txid: new Uint8Array(32), vout: 0, script: unlock, sequence: 0 }], outputs: [{ value: 1n, script: buildP2pkhLock(new Uint8Array(20)) }], locktime: 0 });
+
+  setParams(keep);
+
+  return { sp, lock: lock.length, unlock: unlock.length, tx: tx.length };
+}
+
+function renderSizeTable() {
+  const rows = Object.keys(PRESETS).map((id) => {
+    const r = sizeRow(id);
+    const sigs = id === 'std' ? 'about 18 quintillion' : 'a few hundred (we use one)';
+
+    return `<tr><td>${esc(r.sp.title)}</td><td class="r">${r.lock.toLocaleString()}</td><td class="r">${r.tx.toLocaleString()}</td><td class="r">${r.sp.d}</td><td class="r">${(2 ** r.sp.hp).toLocaleString()}</td><td>${sigs}</td></tr>`;
+  }).join('');
+
+  $('sizeTable').innerHTML = '<table><tr><th>Signature set</th><th class="r">Lock (bytes)</th><th class="r">Whole spend (bytes)</th><th class="r">Layers</th><th class="r">Keys in the top tree</th><th>Signatures one key is built for</th></tr>' + rows + '</table>';
+}
+
+function describePreset() {
+  const sp = SLH;
+  const note = sp.id === 'std'
+    ? 'This is the exact NIST standard set. One key can sign a huge number of messages.'
+    : 'This is not a NIST standard set. It uses the same method with fewer layers. It is built for keys that sign a few times, not billions of times. It needs expert review.';
+
+  $('presetNote').textContent = note + ' Signature ' + sp.sigSize.toLocaleString() + ' bytes.';
+}
+
 function boot() {
+  const sel = $('preset');
+
+  Object.keys(PRESETS).forEach((id) => {
+    const o = document.createElement('option');
+    o.value = id;
+    o.textContent = PRESETS[id].title;
+    sel.appendChild(o);
+  });
+
+  sel.onchange = () => {
+    setParams(sel.value);
+    describePreset();
+    reseed();
+  };
+
+  renderSizeTable();
+  describePreset();
   $('seedHex').value = '42'.repeat(32);
   $('rand').onclick = () => {
     $('seedHex').value = randomSeed();
@@ -412,7 +461,14 @@ function boot() {
 
 boot();
 
-if (location.hash === '#demo') {
+if (location.hash.startsWith('#demo')) {
+  const want = location.hash.split('=')[1];
+
+  if (want && PRESETS[want]) {
+    $('preset').value = want;
+    $('preset').onchange();
+  }
+
   const steps = [doKeys, doLock, doTx, doSlh, doUnlock, doRun];
   let i = 0;
   const next = () => {

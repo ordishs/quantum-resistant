@@ -425,18 +425,27 @@ class LockGen {
     e.split(SLH.l1);
     e.nameAt(1, 'md');
     e.nameAt(0, 'rest');
-    e.split(SLH.l2);
-    e.nameAt(1, 'tb');
-    e.nameAt(0, 'lb');
 
-    e.beToNum(SLH.l3);
-    e.modConst(pow2(SLH.hp));
-    e.name('leaf');
+    if (SLH.l2 === 0) {
+      e.name('lb');
+      e.beToNum(SLH.l3);
+      e.modConst(pow2(SLH.hp));
+      e.name('leaf');
+      e.pushInt(0, 'tree');
+    } else {
+      e.split(SLH.l2);
+      e.nameAt(1, 'tb');
+      e.nameAt(0, 'lb');
 
-    e.roll('tb');
-    e.beToNum(SLH.l2);
-    e.modConst(pow2(SLH.h - SLH.hp));
-    e.name('tree');
+      e.beToNum(SLH.l3);
+      e.modConst(pow2(SLH.hp));
+      e.name('leaf');
+
+      e.roll('tb');
+      e.beToNum(SLH.l2);
+      e.modConst(pow2(SLH.h - SLH.hp));
+      e.name('tree');
+    }
 
     e.roll('md');
     e.beToNum(SLH.l1);
@@ -643,11 +652,10 @@ class LockGen {
     const e = this.e;
 
     for (let s = 0; s < SLH.w - 1; s++) {
-      e.emit(OP.DUP);
+      e.emit(OP.OVER);
       e.rawNum(s);
       e.emit(OP.LTE);
       e.emit(OP.IF);
-      e.emit(OP.SWAP);
       e.rawNum(2);
       e.emit(OP.PICK);
 
@@ -664,7 +672,6 @@ class LockGen {
       e.rawNum(SLH.n);
       e.emit(OP.SPLIT);
       e.emit(OP.DROP);
-      e.emit(OP.SWAP);
       e.emit(OP.ENDIF);
     }
   }
@@ -691,12 +698,12 @@ class LockGen {
       e.cat();
       e.name('Pc');
 
-      e.roll('w' + l + '_' + c);
       e.roll('dg' + c);
+      e.roll('w' + l + '_' + c);
 
       this.chainBlocks();
 
-      e.drop();
+      e.nip();
       e.nip();
 
       if (c === 0) {

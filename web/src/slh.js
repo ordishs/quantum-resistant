@@ -1,19 +1,48 @@
-const SLH = Object.freeze({
-  name: 'SLH-DSA-SHA2-128s',
-  n: 16,
-  hp: 9,
-  h: 63,
-  d: 7,
-  a: 12,
-  k: 14,
-  w: 16,
-  len: 35,
-  m: 30,
-  l1: 21,
-  l2: 7,
-  l3: 2,
-  sigSize: 7856,
-});
+const PRESETS = {
+  std: { id: 'std', title: 'Standard (FIPS 205, SLH-DSA-SHA2-128s)', hp: 9, d: 7, a: 12, k: 14 },
+  d2: { id: 'd2', title: 'Smaller: 2 layers of 8', hp: 8, d: 2, a: 12, k: 14 },
+  d1: { id: 'd1', title: 'Smallest: 1 layer of 12, smaller FORS', hp: 12, d: 1, a: 11, k: 14 },
+};
+
+function makeParams(pr) {
+  const n = 16;
+  const len = 2 * n + 3;
+  const h = pr.hp * pr.d;
+  const l1 = Math.ceil((pr.k * pr.a) / 8);
+  const l2 = Math.ceil((h - pr.hp) / 8);
+  const l3 = Math.ceil(pr.hp / 8);
+
+  return Object.freeze({
+    id: pr.id,
+    title: pr.title,
+    name: pr.id === 'std' ? 'SLH-DSA-SHA2-128s' : 'SPHINCS+-style SHA2, n=16, ' + pr.d + ' x ' + pr.hp,
+    n,
+    hp: pr.hp,
+    h,
+    d: pr.d,
+    a: pr.a,
+    k: pr.k,
+    w: 16,
+    len,
+    m: l1 + l2 + l3,
+    l1,
+    l2,
+    l3,
+    sigSize: n * (1 + pr.k * (pr.a + 1) + pr.d * (len + pr.hp)),
+  });
+}
+
+let SLH = makeParams(PRESETS.std);
+
+function setParams(id) {
+  SLH = makeParams(PRESETS[id]);
+
+  if (SLH.m > 32) {
+    throw new Error('digest longer than one SHA-256 block is not supported');
+  }
+
+  return SLH;
+}
 
 const T_WOTS_HASH = 0;
 const T_WOTS_PK = 1;
