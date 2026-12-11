@@ -45,3 +45,12 @@ input[type=range]{width:100%}
 .flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;margin:8px 0}
 .flow span{background:#0b1015;border:1px solid var(--line);border-radius:6px;padding:3px 8px}
 .flow em{color:var(--dim);font-style:normal}
+.plain{font-size:16px;line-height:1.65}
+.plain h3{font-size:16px;margin:22px 0 4px;color:var(--acc)}
+.plain h4{margin:0 0 4px;font-size:15px}
+.plain ul,.plain ol{padding-left:22px}
+.plain li{margin:5px 0}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:10px 0}
+@media(max-width:800px){.cards{grid-template-columns:1fr}}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:#12181f}
+.card p{margin:4px 0}

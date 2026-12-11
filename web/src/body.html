@@ -4,6 +4,67 @@
 <div class="warn"><b>Research demo.</b> This design is unreviewed. Do not put real coins in it. The seed handling here is a demo, not a wallet standard.</div>
 <br>
 
+<section id="about" class="plain">
+<h2>The idea in plain words</h2>
+
+<h3>The problem</h3>
+<p>Today a coin is locked with a digital signature. Only the owner of a secret key can sign. The maths behind this is safe against today's computers.</p>
+<p>A very strong quantum computer, or a new maths method, could work out the secret key from the public key. Then a thief could sign as the owner and take the coins. Nobody has shown that this can be done today. But the risk is now taken seriously, so we want a lock that does not depend on one kind of maths.</p>
+
+<h3>The proposal</h3>
+<p>We lock the coins with <b>two</b> signatures. Both must be correct before the coins move.</p>
+<div class="cards">
+<div class="card"><h4 style="color:var(--c5)">Signature 1: the one we use today</h4><p>It is fast and small. Wallets and the network already know it. It ties the spend to one exact payment.</p></div>
+<div class="card"><h4 style="color:var(--c2)">Signature 2: a hash-based signature</h4><p>It is built only from hash functions. A hash function scrambles data in one direction. These are the most studied and most trusted tools in this field. No known quantum method breaks them in a way that matters here.</p></div>
+</div>
+<p>So the coins stay safe if either kind of maths is broken. A thief must break both.</p>
+
+<h3>How the two signatures are tied together</h3>
+<p>A thief who can break signature 1 can make a new signature 1 for their own payment. We stop this with one trick. Signature 2 does not sign the payment. It signs a <b>fingerprint of signature 1</b>.</p>
+<p>Every payment has a different signature 1. So every payment has a different fingerprint. The owner signed the fingerprint of the real payment. The thief's payment has a new fingerprint, and the thief cannot sign it. The thief only has the owner's old signature 2, and it does not fit.</p>
+<div class="flow"><span>the payment</span><em>→ signed by →</em><span>signature 1</span><em>→ fingerprint →</em><span>signed by</span><span>signature 2</span></div>
+
+<h3>What this needs from the network</h3>
+<p><b>Nothing new.</b> The lock is written in the script language that BSV already has. No new rules and no new commands. Nodes check it like any other script.</p>
+
+<h3>What the owner has to remember</h3>
+<p><b>One seed.</b> Both secrets come from it. A wallet that uses this lock does not store a counter or any record of past signatures. Many hash-based schemes need such a record, and one mistake can leak the key. This one does not need it. Signing the same message twice gives the same signature. Step 5 below shows this.</p>
+<p>The two secrets are kept on separate branches of the seed. If the first kind of maths breaks, the second secret stays hidden.</p>
+
+<h3>What it costs</h3>
+<table>
+<tr><th>Item</th><th class="r">Size</th><th>Meaning</th></tr>
+<tr><td>The lock (in the coin)</td><td class="r">about 85 KB</td><td>Much bigger than a normal lock, which is about 25 bytes.</td></tr>
+<tr><td>The spend (the key to open it)</td><td class="r">about 8.5 KB</td><td>Most of this is the second signature.</td></tr>
+<tr><td>Time to check</td><td class="r">about 20 ms</td><td>Measured in our own test engine. Not yet measured in Teranode.</td></tr>
+</table>
+<p>At a fee of 1 satoshi per 1,000 bytes, one spend costs about 9 satoshis. The big lock is the main cost for the network, because every node must store it while the coin is unspent.</p>
+
+<h3>What about coins that exist now?</h3>
+<p>Move them. The owner makes one normal payment from the old lock to the new lock. After that the coins sit behind both signatures. Anyone can do this. It needs no permission.</p>
+<p>Coins whose public key is already visible on the chain are the most exposed. These should move first.</p>
+
+<h3>What this does not claim</h3>
+<ul>
+<li>It has <b>not been reviewed</b> by outside experts. The design is new. Review is the next step.</li>
+<li>We tested it with our own script engine and the Go library. We have <b>not</b> run it on Teranode's engine.</li>
+<li>The lock is bigger than the 10 to 20 KB we hoped for. We have not measured the effect on the size of the unspent coin set.</li>
+<li>If the hash function itself were broken, signature 2 would fall. We think this is very unlikely. It would also damage most of Bitcoin.</li>
+<li>The seed method on this page is a demo. No wallet standard for it exists yet.</li>
+</ul>
+
+<h3>Questions for discussion</h3>
+<ol>
+<li>Is an 85 KB lock acceptable per coin? Should we look for a smaller lock, even if it is less simple?</li>
+<li>Should every wallet use this lock, or only large holders?</li>
+<li>Who should review it, and how soon?</li>
+<li>Should we keep the first signature, or find another way to tie the spend to the payment?</li>
+<li>What do we tell holders now, while the real size of the threat is unknown?</li>
+</ol>
+
+<p class="dim">Below is a working example. It makes real keys, a real lock and real signatures in your browser. Then it tries four attacks.</p>
+</section>
+
 <section id="s1"><h2><span class="n">1</span>Make a seed</h2>
 <p>One 32-byte master seed makes everything. In a real wallet you would write it down as a 24-word phrase.</p>
 <label>master seed (64 hex characters)</label><input type="text" id="seedHex">
