@@ -1,0 +1,5 @@
+name = "qsv"
+defaultTargets = ["Qsv"]
+
+[[lean_lib]]
+name = "Qsv"

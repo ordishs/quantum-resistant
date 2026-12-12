@@ -364,11 +364,14 @@ func concatBytes(parts ...[]byte) []byte {
 }
 
 func (k *SlhKey) Sign(msg []byte) []byte {
+	return k.SignInternal(append([]byte{0, 0}, msg...), k.PkSeed)
+}
+
+func (k *SlhKey) SignInternal(mp, optRand []byte) []byte {
 	p := k.P
-	mp := append([]byte{0, 0}, msg...)
 
 	mac := hmac.New(sha256.New, k.SkPrf)
-	mac.Write(k.PkSeed)
+	mac.Write(optRand)
 	mac.Write(mp)
 	r := mac.Sum(nil)[:p.N]
 

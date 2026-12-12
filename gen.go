@@ -339,6 +339,7 @@ type gen struct {
 	pkRoot   []byte
 	seedPad  []byte
 	counting bool
+	rawMsg   bool
 }
 
 func consumptionOrder(p Params) []string {
@@ -377,6 +378,14 @@ func GenerateLockCounting(p Params, pkSeed, pkRoot []byte, bound int) []byte {
 
 func generateLock(p Params, pkSeed, pkRoot []byte, bound int) []byte {
 	g := &gen{p: p, pkSeed: pkSeed, pkRoot: pkRoot, counting: bound >= 0}
+
+	return g.lock(bound)
+}
+
+func (g *gen) lock(bound int) []byte {
+	p := g.p
+	pkSeed := g.pkSeed
+
 	g.seedPad = make([]byte, 64)
 	copy(g.seedPad, pkSeed)
 
@@ -417,9 +426,12 @@ func (g *gen) hashMessage() {
 	e := &g.e
 
 	e.roll("M")
-	e.push([]byte{0x00, 0x00}, "")
-	e.swap()
-	e.cat()
+
+	if !g.rawMsg {
+		e.push([]byte{0x00, 0x00}, "")
+		e.swap()
+		e.cat()
+	}
 
 	sr := append(append([]byte{}, g.pkSeed...), g.pkRoot...)
 	e.push(sr, "")
