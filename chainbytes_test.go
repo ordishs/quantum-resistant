@@ -32,3 +32,20 @@ func TestChainBlocksAreInEveryLock(t *testing.T) {
 		require.Equal(t, p.WotsLen()*p.D, bytes.Count(lock, blocks), "%s: chain block sequence must appear once per WOTS chain", p.Name)
 	}
 }
+
+func TestLeanModelledGadgetsAppearInLock(t *testing.T) {
+	digitStep, _ := hex.DecodeString("517f7c01007e817660967c60977b")
+	nibbles, _ := hex.DecodeString("76020001966097" + "7c76609660977c6097")
+	condSwapTail, _ := hex.DecodeString("5297637c68")
+
+	d1 := NewParams("d1", 12, 1, 11, 14)
+	d2 := NewParams("d2", 8, 2, 12, 14)
+
+	for _, p := range []Params{SHA2_128s, d2, d1} {
+		lock := GenerateLock(p, bytes.Repeat([]byte{0x11}, p.N), bytes.Repeat([]byte{0x22}, p.N))
+
+		require.Equal(t, p.N*p.D, bytes.Count(lock, digitStep), "%s digit step per message byte", p.Name)
+		require.Equal(t, p.D, bytes.Count(lock, nibbles), "%s checksum nibbles per layer", p.Name)
+		require.Equal(t, p.K*p.A+p.D*p.HP, bytes.Count(lock, condSwapTail), "%s left/right swaps: one per FORS and XMSS level", p.Name)
+	}
+}
