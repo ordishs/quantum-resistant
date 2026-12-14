@@ -62,8 +62,44 @@ select{background:#0b1015;color:var(--fg);border:1px solid var(--line);border-ra
 <body><main>
 <h1>Quantum-safe hybrid lock for BSV: a working example</h1>
 <p class="sub">Everything on this page runs in your browser: key derivation, the locking script, the signatures, and a script interpreter. Nothing is sent anywhere. No protocol change is needed. The script uses only opcodes that BSV already has.</p>
-<div class="warn"><b>Research demo.</b> This design is unreviewed. Do not put real coins in it. The seed handling here is a demo, not a wallet standard.</div>
+<div class="warn"><b>Research demo.</b> This design is unreviewed. One real test on mainnet worked (see the next section), but do not put coins in it that you cannot afford to lose. The seed handling here is a demo, not a wallet standard.</div>
 <br>
+
+<section id="mainnet" class="plain">
+<h2>A real example on mainnet</h2>
+<p>On 13 December 2026 we moved real coins into the smallest quantum-safe lock, and then moved them out again. Both payments went to the real BSV network. You can read both on WhatsOnChain.</p>
+
+<table>
+<tr><th>Step</th><th>Payment</th><th class="r">Size</th><th class="r">Fee</th></tr>
+<tr><td>1. Lock the coins</td><td><a href="https://whatsonchain.com/tx/8aeb74af6f695e34e07822d86d47c9612929ed7e531e728930ca9b2205115147" target="_blank" rel="noopener" class="mono">8aeb74af…5147</a></td><td class="r">18,807 bytes</td><td class="r">1,886 satoshis</td></tr>
+<tr><td>2. Open the lock</td><td><a href="https://whatsonchain.com/tx/cac087efcd8c751fc63df38bcc2757b08fa3b41f468f2625bd5b64f9600759ab" target="_blank" rel="noopener" class="mono">cac087ef…59ab</a></td><td class="r">3,865 bytes</td><td class="r">387 satoshis</td></tr>
+</table>
+
+<h3>What happened</h3>
+<ol>
+<li>The owner had a normal coin of 5,000,000 satoshis (0.05 BSV). It was locked with a normal lock, like any other coin.</li>
+<li><b>Payment 1</b> sent the coin to the new lock. The new lock is 18,638 bytes long. It is the smallest of the three sets on this page. Now 4,998,114 satoshis sat behind two signatures. The fee was 1,886 satoshis.</li>
+<li><b>Payment 2</b> opened that lock. It gave the lock both signatures. The first is the normal signature. The second is the hash-based signature, made over the fingerprint of the first.</li>
+<li>The network checked the whole lock script. It ran every hash step of the second signature. It accepted the payment. The coins went back to a normal address: 4,997,727 satoshis. The fee was 387 satoshis.</li>
+</ol>
+<p>The whole test cost 2,273 satoshis in fees. We paid 100 satoshis for every 1,000 bytes.</p>
+
+<h3>What this shows</h3>
+<ul>
+<li>A real BSV node accepted and ran a quantum-safe lock. Nobody changed any rule. Nobody added any command.</li>
+<li>The lock opened with the right signatures. The signing code and the lock agree, on a real network.</li>
+<li>The lock is large, but the network took it without trouble. The cost is small in fees.</li>
+</ul>
+
+<h3>What this does not show</h3>
+<ul>
+<li>It does not show that the design is secure. Outside experts have not reviewed it. A good result in one test says nothing about attackers.</li>
+<li>We tested only the smallest set, and only once. This set is not a NIST standard set.</li>
+<li>When we wrote this page, both payments were accepted by the network but were not yet in a block. The links show the current state.</li>
+<li>We did not try an attack on the real network. The attacks in step 7 below run only in your browser and in our own tests.</li>
+</ul>
+<p class="dim">The key for this lock was a test key. Do not reuse it.</p>
+</section>
 
 <section id="about" class="plain">
 <h2>The idea in plain words</h2>
@@ -97,9 +133,9 @@ select{background:#0b1015;color:var(--fg);border:1px solid var(--line);border-ra
 <tr><th>Item</th><th class="r">Size</th><th>Meaning</th></tr>
 <tr><td>The lock (in the coin)</td><td class="r">78 KB standard, 19 KB smallest</td><td>Much bigger than a normal lock, which is about 25 bytes. See "Making it smaller" below.</td></tr>
 <tr><td>The spend (the key to open it)</td><td class="r">8.5 KB standard, 3.9 KB smallest</td><td>Most of this is the second signature.</td></tr>
-<tr><td>Time to check</td><td class="r">about 20 ms</td><td>Measured in our own test engine. Not yet measured in Teranode.</td></tr>
+<tr><td>Time to check</td><td class="r">about 20 ms</td><td>Measured in our own test engine. Not yet timed in Teranode.</td></tr>
 </table>
-<p>At a fee of 1 satoshi per 1,000 bytes, one spend costs about 9 satoshis. The big lock is the main cost for the network, because every node must store it while the coin is unspent.</p>
+<p>At a fee of 1 satoshi per 1,000 bytes, one spend costs about 9 satoshis. In the real example below we paid 100 satoshis per 1,000 bytes, so the spend cost 387 satoshis. The big lock is the main cost for the network, because every node must store it while the coin is unspent.</p>
 
 <h3>Making it smaller</h3>
 <p>The lock must check the second signature on its own. Checking a hash-based signature means repeating a very large number of small hash steps. Script has no loops, so every step is written out in full. Most of the 78 KB is these written-out steps.</p>
@@ -111,7 +147,7 @@ select{background:#0b1015;color:var(--fg);border:1px solid var(--line);border-ra
 <li>The two smaller sets are <b>not NIST standard sets</b>. They use the same method with different numbers. Experts must review them before anyone trusts them.</li>
 <li>A key must sign very few messages. Our working assumption is a few hundred at most, and we use one. This is our own estimate. Use each address once.</li>
 <li>A taller tree makes the wallet slower when it creates an address. The one-layer set takes about two seconds in this page.</li>
-<li>The sizes come from our own script engine. We have not run them on Teranode's engine.</li>
+<li>The sizes are exact. We also ran all three sets in Teranode's script engine library, and the smallest set on mainnet.</li>
 </ul>
 
 <h3>What about coins that exist now?</h3>
@@ -121,7 +157,7 @@ select{background:#0b1015;color:var(--fg);border:1px solid var(--line);border-ra
 <h3>What this does not claim</h3>
 <ul>
 <li>It has <b>not been reviewed</b> by outside experts. The design is new. Review is the next step.</li>
-<li>We tested it with our own script engine and the Go library. We have <b>not</b> run it on Teranode's engine.</li>
+<li>We tested it with our own script engine, the Go library, NIST test vectors and Teranode's script engine library. Mainnet accepted it once, with the smallest set. That is a test, not a review.</li>
 <li>With the standard set the lock is bigger than the 10 to 20 KB we hoped for. The smallest set reaches 19 KB, but it is not a NIST standard set. We have not measured the effect on the size of the unspent coin set.</li>
 <li>If the hash function itself were broken, signature 2 would fall. We think this is very unlikely. It would also damage most of Bitcoin.</li>
 <li>The seed method on this page is a demo. No wallet standard for it exists yet.</li>
